@@ -1,12 +1,16 @@
 'use client'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { PointerLockControls } from '@react-three/drei'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { placeholderCatalog, type MovieCatalog } from '../lib/movies'
+import Aimer from './Aimer'
+import InspectView from './InspectView'
+import MovieCases, { SHELF_LEVELS } from './MovieCases'
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
-function Player() {
+function Player({ paused }: { paused: boolean }) {
   const { camera } = useThree()
   const keys = useRef<Record<string, boolean>>({})
 
@@ -22,7 +26,13 @@ function Player() {
     }
   }, [camera])
 
+  // forget held keys, since their release may happen while paused
+  useEffect(() => {
+    if (paused) keys.current = {}
+  }, [paused])
+
   useFrame(({ camera }, dt) => {
+    if (paused) return
     const speed = keys.current.ShiftLeft ? 6 : 3.5
     const forward = new THREE.Vector3()
     camera.getWorldDirection(forward)
@@ -46,10 +56,7 @@ function Player() {
   return null
 }
 
-// Placeholder movie cases: colored boxes for now (posters come in step 2)
 function Shelf({ side }: { side: 1 | -1 }) {
-  const levels = [0.55, 1.05, 1.55]
-  const perLevel = 75
   return (
     <group position={[side * 3.2, 0, 0]}>
       {/* back panel */}
@@ -57,27 +64,60 @@ function Shelf({ side }: { side: 1 | -1 }) {
         <boxGeometry args={[0.1, 2.2, 19]} />
         <meshStandardMaterial color="#2a2d34" />
       </mesh>
-      {levels.map((y, li) => (
-        <group key={y}>
-          <mesh position={[0, y - 0.12, 0]}>
-            <boxGeometry args={[0.7, 0.04, 19]} />
-            <meshStandardMaterial color="#3a3f4a" />
-          </mesh>
-          {Array.from({ length: perLevel }).map((_, i) => (
-            <mesh key={i} position={[0, y, -6 + i * 0.16]} rotation={[0, -side * 0.25, 0]}>
-              <boxGeometry args={[0.04, 0.21, 0.14]} />
-              <meshStandardMaterial color={`hsl(${(i * 37 + li * 80) % 360}, 55%, 45%)`} />
-            </mesh>
-          ))}
-        </group>
+      {SHELF_LEVELS.map((y) => (
+        <mesh key={y} position={[0, y - 0.12, 0]}>
+          <boxGeometry args={[0.7, 0.04, 19]} />
+          <meshStandardMaterial color="#3a3f4a" />
+        </mesh>
       ))}
     </group>
   )
 }
 
+function useMovieCatalog() {
+  const [catalog, setCatalog] = useState<MovieCatalog | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch('/api/movies', { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`Movie request failed with status ${res.status}`)
+        return res.json() as Promise<MovieCatalog>
+      })
+      .then(setCatalog)
+      .catch(() => {
+        if (!controller.signal.aborted) setCatalog(placeholderCatalog)
+      })
+    return () => controller.abort()
+  }, [])
+
+  return catalog
+}
+
 export default function Store() {
+  const catalog = useMovieCatalog()
+  // indexes into catalog.movies
+  const [aimed, setAimed] = useState<number | null>(null)
+  const [inspected, setInspected] = useState<number | null>(null)
+  const inspecting = inspected !== null
+  const aimedMovie = aimed === null ? undefined : catalog?.movies[aimed]
+
+  // a click while the mouse is captured picks the case under the crosshair
+  useEffect(() => {
+    if (inspecting || aimed === null) return
+    const pick = () => {
+      // the click that first captures the mouse arrives before the lock does, so it is ignored
+      if (!document.pointerLockElement) return
+      document.exitPointerLock()
+      setInspected(aimed)
+    }
+    document.addEventListener('click', pick)
+    return () => document.removeEventListener('click', pick)
+  }, [aimed, inspecting])
+
   return (
-    <div id="store-root" style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+    <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
+    <div id="store-root" style={{ width: '100%', height: '100%', position: 'relative' }}>
       <Canvas camera={{ fov: 70, near: 0.1, far: 60 }}>
         <color attach="background" args={['#0b0c10']} />
         <fog attach="fog" args={['#0b0c10', 8, 26]} />
@@ -106,9 +146,30 @@ export default function Store() {
 
         <Shelf side={1} />
         <Shelf side={-1} />
-        <Player />
-        <PointerLockControls selector="#store-root" />
+        {catalog && <MovieCases movies={catalog.movies} />}
+        <Player paused={inspecting} />
+        <Aimer onAim={setAimed} />
+        {!inspecting && <PointerLockControls selector="#store-root" />}
       </Canvas>
+
+      {/* crosshair, with the name of whatever it points at */}
+      <div
+        style={{
+          position: 'absolute', top: '50%', left: '50%', width: aimedMovie ? 10 : 6, height: aimedMovie ? 10 : 6,
+          transform: 'translate(-50%, -50%)', borderRadius: '50%', pointerEvents: 'none',
+          background: aimedMovie ? '#ffd45e' : 'rgba(255, 255, 255, 0.6)',
+        }}
+      />
+      {aimedMovie && (
+        <div
+          style={{
+            position: 'absolute', top: 'calc(50% + 18px)', left: 0, right: 0, textAlign: 'center',
+            color: '#fff', fontFamily: 'sans-serif', textShadow: '0 1px 4px #000', pointerEvents: 'none',
+          }}
+        >
+          {aimedMovie.title} · click to inspect
+        </div>
+      )}
 
       <div
         style={{
@@ -116,8 +177,19 @@ export default function Store() {
           color: '#cfd3dc', fontFamily: 'sans-serif', pointerEvents: 'none',
         }}
       >
-        Click to enter · WASD to walk · Shift to run · Esc to release the mouse
+        Click to enter · WASD to walk · Shift to run · Click a case to inspect it · Esc to release the mouse
+        {catalog?.source === 'tmdb' && (
+          <div style={{ fontSize: 11, opacity: 0.6, marginTop: 6 }}>
+            This product uses the TMDB API but is not endorsed or certified by TMDB.
+          </div>
+        )}
       </div>
+    </div>
+
+      {/* kept outside #store-root so clicks here don't capture the mouse */}
+      {inspected !== null && catalog && (
+        <InspectView movie={catalog.movies[inspected]} index={inspected} onClose={() => setInspected(null)} />
+      )}
     </div>
   )
 }

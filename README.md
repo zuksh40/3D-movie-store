@@ -35,3 +35,13 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 "# 3D-movie-store" 
+
+## Movie posters
+
+Without any setup, the store shows generated covers with made-up titles. To show popular movies from [TMDB](https://www.themoviedb.org/), get an API Read Access Token from your TMDB account settings, add it to `.env.local`, and restart the dev server:
+
+```
+TMDB_ACCESS_TOKEN=your_token_here
+```
+
+`.env.local` is ignored by git. Check TMDB's terms of use before publishing the site.
