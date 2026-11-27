@@ -102,8 +102,9 @@ function drawCover(ctx: CanvasRenderingContext2D, movie: Movie, index: number) {
 }
 
 // Shows a drawn cover straight away, then swaps in the real poster once it has downloaded
-export function createPosterTexture(movie: Movie, index: number) {
-  const { ctx, texture } = createCanvasTexture(WIDTH, HEIGHT)
+export function createPosterTexture(movie: Movie, index: number, scale = 1) {
+  const { ctx, texture } = createCanvasTexture(Math.round(WIDTH * scale), Math.round(HEIGHT * scale))
+  ctx.scale(scale, scale)
   drawCover(ctx, movie, index)
 
   if (movie.posterUrl) {

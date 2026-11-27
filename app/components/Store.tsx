@@ -6,11 +6,13 @@ import * as THREE from 'three'
 import { placeholderCatalog, type MovieCatalog } from '../lib/movies'
 import Aimer from './Aimer'
 import InspectView from './InspectView'
-import MovieCases, { SHELF_LEVELS } from './MovieCases'
+import { EYE_HEIGHT, WALK_X, getStoreSize } from './dimensions'
+import MovieCases from './MovieCases'
+import Room from './Room'
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 
-function Player({ paused }: { paused: boolean }) {
+function Player({ paused, halfLength }: { paused: boolean; halfLength: number }) {
   const { camera } = useThree()
   const keys = useRef<Record<string, boolean>>({})
 
@@ -19,12 +21,16 @@ function Player({ paused }: { paused: boolean }) {
     const up = (e: KeyboardEvent) => (keys.current[e.code] = false)
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
-    camera.position.set(0, 1.7, 8)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
     }
-  }, [camera])
+  }, [])
+
+  // start at the entrance, looking down the aisle
+  useEffect(() => {
+    camera.position.set(0, EYE_HEIGHT, halfLength - 0.5)
+  }, [camera, halfLength])
 
   // forget held keys, since their release may happen while paused
   useEffect(() => {
@@ -33,7 +39,7 @@ function Player({ paused }: { paused: boolean }) {
 
   useFrame(({ camera }, dt) => {
     if (paused) return
-    const speed = keys.current.ShiftLeft ? 6 : 3.5
+    const speed = keys.current.ShiftLeft ? 5 : 2.8
     const forward = new THREE.Vector3()
     camera.getWorldDirection(forward)
     forward.y = 0
@@ -48,30 +54,12 @@ function Player({ paused }: { paused: boolean }) {
     move.normalize().multiplyScalar(speed * dt)
 
     camera.position.add(move)
-    // simple collision: x keeps to the aisle between the shelves, z stops short of the end walls (z=±10)
-    camera.position.x = clamp(camera.position.x, -2.2, 2.2)
-    camera.position.z = clamp(camera.position.z, -9.3, 9.3)
-    camera.position.y = 1.7
+    // simple collision: x keeps to the aisle between the shelves, z stops short of the end walls
+    camera.position.x = clamp(camera.position.x, -WALK_X, WALK_X)
+    camera.position.z = clamp(camera.position.z, -(halfLength - 0.5), halfLength - 0.5)
+    camera.position.y = EYE_HEIGHT
   })
   return null
-}
-
-function Shelf({ side }: { side: 1 | -1 }) {
-  return (
-    <group position={[side * 3.2, 0, 0]}>
-      {/* back panel */}
-      <mesh position={[side * 0.4, 1, 0]}>
-        <boxGeometry args={[0.1, 2.2, 19]} />
-        <meshStandardMaterial color="#2a2d34" />
-      </mesh>
-      {SHELF_LEVELS.map((y) => (
-        <mesh key={y} position={[0, y - 0.12, 0]}>
-          <boxGeometry args={[0.7, 0.04, 19]} />
-          <meshStandardMaterial color="#3a3f4a" />
-        </mesh>
-      ))}
-    </group>
-  )
 }
 
 function useMovieCatalog() {
@@ -101,6 +89,8 @@ export default function Store() {
   const [inspected, setInspected] = useState<number | null>(null)
   const inspecting = inspected !== null
   const aimedMovie = aimed === null ? undefined : catalog?.movies[aimed]
+  // the aisle is as long as the movies need, so the room waits for the list
+  const size = catalog ? getStoreSize(catalog.movies.length) : null
 
   // a click while the mouse is captured picks the case under the crosshair
   useEffect(() => {
@@ -118,36 +108,19 @@ export default function Store() {
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
     <div id="store-root" style={{ width: '100%', height: '100%', position: 'relative' }}>
-      <Canvas camera={{ fov: 70, near: 0.1, far: 60 }}>
-        <color attach="background" args={['#0b0c10']} />
-        <fog attach="fog" args={['#0b0c10', 8, 26]} />
-        <ambientLight intensity={0.5} />
-        {[-6, -2, 2, 6].map((z) => (
-          <pointLight key={z} position={[0, 2.8, z]} intensity={8} distance={9} color="#fff1d6" />
-        ))}
+      <Canvas camera={{ fov: 70, near: 0.1, far: 90 }}>
+        <color attach="background" args={['#cfcabf']} />
+        {/* a light haze gives the long aisle some depth */}
+        <fog attach="fog" args={['#cfcabf', 14, 60]} />
 
-        {/* floor, ceiling, end walls */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[10, 20]} />
-          <meshStandardMaterial color="#1b1d22" />
-        </mesh>
-        <mesh position={[0, 3, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[10, 20]} />
-          <meshStandardMaterial color="#14151a" />
-        </mesh>
-        <mesh position={[0, 1.5, -10]}>
-          <planeGeometry args={[10, 3]} />
-          <meshStandardMaterial color="#20232b" />
-        </mesh>
-        <mesh position={[0, 1.5, 10]} rotation={[0, Math.PI, 0]}>
-          <planeGeometry args={[10, 3]} />
-          <meshStandardMaterial color="#20232b" />
-        </mesh>
-
-        <Shelf side={1} />
-        <Shelf side={-1} />
-        {catalog && <MovieCases movies={catalog.movies} />}
-        <Player paused={inspecting} />
+        {catalog && size && (
+          <>
+            <Room shelfLength={size.shelfLength} halfLength={size.halfLength} />
+            <Player paused={inspecting} halfLength={size.halfLength} />
+          </>
+        )}
+        {/* kept as direct children of the scene, where Aimer looks for them */}
+        {catalog && size && <MovieCases movies={catalog.movies} shelfLength={size.shelfLength} />}
         <Aimer onAim={setAimed} />
         {!inspecting && <PointerLockControls selector="#store-root" />}
       </Canvas>
@@ -171,10 +144,21 @@ export default function Store() {
         </div>
       )}
 
+      {!catalog && (
+        <div
+          style={{
+            position: 'absolute', inset: 0, display: 'grid', placeItems: 'center',
+            background: '#0b0c10', color: '#eef0f5', fontFamily: 'sans-serif',
+          }}
+        >
+          Stocking the shelves…
+        </div>
+      )}
+
       <div
         style={{
           position: 'absolute', bottom: 24, left: 0, right: 0, textAlign: 'center',
-          color: '#cfd3dc', fontFamily: 'sans-serif', pointerEvents: 'none',
+          color: '#fff', fontFamily: 'sans-serif', textShadow: '0 1px 4px #000', pointerEvents: 'none',
         }}
       >
         Click to enter · WASD to walk · Shift to run · Click a case to inspect it · Esc to release the mouse

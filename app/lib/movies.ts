@@ -15,14 +15,16 @@ export type MovieCatalog = {
 }
 
 // Made-up titles, used when there is no TMDB token or TMDB can't be reached
-const titles = [
-  'Midnight Rental', 'The Last Rewind', 'Neon Harbor', 'Paper Moons',
-  'Static Summer', 'Iron Orchard', 'Cold Signal', 'The Quiet Heist',
-  'Laser Cowboys', 'A Door in the Sea', 'Return Slot', 'Crimson Arcade',
-  'Dust and Satellites', 'The Night Clerk', 'Velvet Thunder', 'Parallel Park',
-  'Ghost Frequency', 'Sunday Matinee', 'Two Tickets North', 'The Glass Comet',
-  'Overdue', 'Electric Pines', 'Secret of Aisle Nine', 'Final Fee',
+const adjectives = [
+  'Midnight', 'Neon', 'Paper', 'Static', 'Iron', 'Cold',
+  'Quiet', 'Laser', 'Crimson', 'Velvet', 'Ghost', 'Electric',
 ]
+const nouns = [
+  'Rental', 'Harbor', 'Moons', 'Summer', 'Orchard',
+  'Signal', 'Heist', 'Cowboys', 'Arcade', 'Comet',
+]
+// every pairing once, so no title repeats
+const titles = nouns.flatMap((noun) => adjectives.map((adjective) => `${adjective} ${noun}`))
 
 export const placeholderCatalog: MovieCatalog = {
   source: 'placeholder',
