@@ -41,12 +41,24 @@ function createCanvasTexture(width: number, height: number) {
 }
 
 // calls back once the image has downloaded; `failed` runs if it can't be
+// how many pictures are still on their way
+let pending = 0
+export const pendingImages = () => pending
+
 export function loadImage(url: string, done: (image: HTMLImageElement) => void, failed?: () => void) {
   const image = new Image()
   image.crossOrigin = 'anonymous'
+  pending++
+  const finish = () => {
+    pending--
+    done(image)
+  }
   // decoded in the background first, so drawing it later doesn't stall a frame
-  image.onload = () => image.decode().then(() => done(image), () => done(image))
-  if (failed) image.onerror = failed
+  image.onload = () => image.decode().then(finish, finish)
+  image.onerror = () => {
+    pending--
+    failed?.()
+  }
   image.src = url
 }
 

@@ -6,10 +6,14 @@ import { FOG, PITCH, crossingPoint, type Crossing } from './dimensions'
 // how far from an aisle's middle line the visitor still counts as being on it
 const ON_LINE = 2.4
 
+// While the store gets ready behind the loading screen, everything is drawn once
+export const culling = { showAll: false }
+
 // Whether the stretch from one crossing to another can be seen. Aisles are straight and walled by
 // shelving, so only those on the visitor's own line, or opening off it, are ever in view; the
 // aisles running alongside are hidden even when they are close. Those lost in the dark are skipped too.
 export function canSee(from: Crossing, to: Crossing, viewer: THREE.Vector3) {
+  if (culling.showAll) return true
   const [ax, az] = crossingPoint(from)
   const [bx, bz] = crossingPoint(to)
   // the closest point of the stretch to the viewer
@@ -38,7 +42,7 @@ export default function Culled({ from, to = from, children }: {
   const frame = useRef(0)
 
   useFrame(({ camera }) => {
-    if (frame.current++ % 5 === 0) ref.current!.visible = canSee(from, to, camera.position)
+    if (frame.current++ % 5 === 0 || culling.showAll) ref.current!.visible = canSee(from, to, camera.position)
   })
 
   return <group ref={ref}>{children}</group>

@@ -1,12 +1,16 @@
-import { useMemo } from 'react'
+import { memo, useEffect, useMemo } from 'react'
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import type { Category } from '../lib/movies'
 import {
   CASE_X, CEILING_HEIGHT, COLUMN_SPACING, OUTER_X, PITCH, RUN_LENGTH, SHELF_FRONT,
   crossingPoint, type CrossingInfo, type Direction, type Edge, type StoreLayout, type Wing,
 } from './dimensions'
 import Culled from './Culled'
+import { DecorMeshes } from './Decor'
+import { postLanterns } from './decorShapes'
 import Gondola from './Gondola'
-import { StoreSurface } from './lighting'
+import { StoreSurface, lightSegments } from './lighting'
 import {
   SECTION_STYLE, createArchTexture, createExitTexture, createSignTexture,
 } from './textures'
@@ -32,11 +36,11 @@ function FloorAndCeiling({ x, z, depth, turned = false, wing }: {
   return (
     <group position={[x, 0, z]} rotation={[0, turned ? Math.PI / 2 : 0, 0]}>
       <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[WIDTH, depth]} />
+        <planeGeometry args={[WIDTH, depth, lightSegments(WIDTH), lightSegments(depth)]} />
         <StoreSurface map={floorMap} />
       </mesh>
       <mesh position={[0, CEILING_HEIGHT, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[WIDTH, depth]} />
+        <planeGeometry args={[WIDTH, depth, lightSegments(WIDTH), lightSegments(depth)]} />
         {/* a faint glow keeps the tiles visible between the lights */}
         <StoreSurface map={ceilingMap} glow={ceiling.glow} />
       </mesh>
@@ -52,13 +56,39 @@ function Wall({ position, rotation, width, color }: {
 }) {
   return (
     <mesh position={[position[0], CEILING_HEIGHT / 2, position[1]]} rotation={[0, rotation, 0]}>
-      <planeGeometry args={[width, CEILING_HEIGHT]} />
+      <planeGeometry args={[width, CEILING_HEIGHT, lightSegments(width), lightSegments(CEILING_HEIGHT)]} />
       <StoreSurface color={color} />
     </mesh>
   )
 }
 
 type Arrow = 'left' | 'right' | null
+
+const hardware = new Map<string, THREE.BufferGeometry>()
+
+// the edge of a hanging board and its two rods; `drop` is how far below the ceiling the board hangs
+function signHardware(width: number, drop: number) {
+  const key = `${width}:${drop}`
+  let shape = hardware.get(key)
+  if (!shape) {
+    const height = width * 0.28
+    const painted = (geometry: THREE.BufferGeometry, hex: string) => {
+      const color = new THREE.Color(hex)
+      const count = geometry.attributes.position.count
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(
+        Array.from({ length: count }, () => [color.r, color.g, color.b]).flat(), 3))
+      return geometry
+    }
+    const rod = drop - height / 2
+    shape = mergeGeometries([
+      painted(new THREE.BoxGeometry(width + 0.015, height + 0.015, 0.016), '#0c0c0e'),
+      ...[-width * 0.4, width * 0.4].map((x) =>
+        painted(new THREE.CylinderGeometry(0.004, 0.004, rod, 8).translate(x, height / 2 + rod / 2, 0), '#8d9196')),
+    ])
+    hardware.set(key, shape)
+  }
+  return shape
+}
 
 // a board hanging on two rods, readable from both sides
 function HangingSign({ position, rotation = 0, category, width = 0.92, frontArrow = null, backArrow = null }: {
@@ -76,20 +106,14 @@ function HangingSign({ position, rotation = 0, category, width = 0.92, frontArro
 
   return (
     <group position={[position[0], y, position[1]]} rotation={[0, rotation, 0]}>
-      <mesh>
-        <boxGeometry args={[width + 0.015, height + 0.015, 0.016]} />
-        <StoreSurface color="#0c0c0e" />
+      {/* the board's edge and both rods, in one shape */}
+      <mesh geometry={signHardware(width, CEILING_HEIGHT - y)}>
+        <StoreSurface vertexColors shine={0.3} />
       </mesh>
       {[front, back].map((map, i) => (
         <mesh key={i} position={[0, 0, i === 0 ? 0.01 : -0.01]} rotation={[0, i * Math.PI, 0]}>
           <planeGeometry args={[width, height]} />
           <StoreSurface map={map} glow={0.55} />
-        </mesh>
-      ))}
-      {[-width * 0.4, width * 0.4].map((x) => (
-        <mesh key={x} position={[x, (CEILING_HEIGHT - y + height / 2) / 2, 0]}>
-          <cylinderGeometry args={[0.004, 0.004, CEILING_HEIGHT - y - height / 2]} />
-          <StoreSurface color="#8d9196" shine={0.5} />
         </mesh>
       ))}
     </group>
@@ -113,7 +137,7 @@ function Archway({ position, rotation, title, subtitle, color, frame }: {
       {[-inner - 0.05, inner + 0.05].map((x) => (
         <group key={x} position={[x, CEILING_HEIGHT / 2, 0]}>
           <mesh>
-            <boxGeometry args={[0.12, CEILING_HEIGHT, 0.14]} />
+            <boxGeometry args={[0.12, CEILING_HEIGHT, 0.14, 1, lightSegments(CEILING_HEIGHT), 1]} />
             <StoreSurface color={frame} shine={0.4} />
           </mesh>
           <mesh position={[x > 0 ? -0.062 : 0.062, 0, 0]}>
@@ -155,6 +179,23 @@ function CrossingPiece({ crossing }: { crossing: CrossingInfo }) {
   const theme = THEMES[crossing.wing]
   const post = OUTER_X - CASE_X + SHELF_FRONT
   const postAt = (CASE_X - SHELF_FRONT + OUTER_X) / 2
+  const posts = useMemo(() => {
+    const boxes = CORNERS
+      .filter(([, , a, b]) => leadsToShelves(crossing, a) || leadsToShelves(crossing, b))
+      .map(([x, z]) => new THREE.BoxGeometry(post, CEILING_HEIGHT, post, 1, lightSegments(CEILING_HEIGHT), 1)
+        .translate(crossing.x + x * postAt, CEILING_HEIGHT / 2, crossing.z + z * postAt))
+    if (!boxes.length) return null
+    const joined = mergeGeometries(boxes)
+    boxes.forEach((box) => box.dispose())
+    return joined
+  }, [crossing, post, postAt])
+  useEffect(() => () => posts?.dispose(), [posts])
+  // a lantern on each of the two far posts, which face whoever is coming up the aisle
+  const spots = ([-1, 1] as const)
+    .filter((x) => leadsToShelves(crossing, 'north') || leadsToShelves(crossing, x === -1 ? 'west' : 'east'))
+    .map((x): [number, number] => [crossing.x + x * postAt, crossing.z - postAt + post / 2])
+  const lanterns = crossing.wing === 'series' || !spots.length ? null
+    : postLanterns(spots, crossing.wing === 'winners' ? '#c9a54a' : '#14120f', '#ffbd68')
 
   return (
     <Culled from={crossing.at}>
@@ -172,12 +213,12 @@ function CrossingPiece({ crossing }: { crossing: CrossingInfo }) {
         )
       })}
       {/* corner posts finish off the shelving wherever an aisle leaves */}
-      {CORNERS.filter(([, , a, b]) => leadsToShelves(crossing, a) || leadsToShelves(crossing, b)).map(([x, z]) => (
-        <mesh key={`${x}:${z}`} position={[crossing.x + x * postAt, CEILING_HEIGHT / 2, crossing.z + z * postAt]}>
-          <boxGeometry args={[post, CEILING_HEIGHT, post]} />
+      {posts && (
+        <mesh geometry={posts}>
           <StoreSurface color={theme.post} />
         </mesh>
-      ))}
+      )}
+      {lanterns && <DecorMeshes shapes={lanterns} />}
     </Culled>
   )
 }
@@ -244,7 +285,7 @@ function TurnSigns({ layout }: { layout: StoreLayout }) {
   })
 }
 
-export default function Room({ layout }: { layout: StoreLayout }) {
+function Room({ layout }: { layout: StoreLayout }) {
   const { runs, placements, edges, crossings, entranceEnd } = layout
   const exit = useSharedTexture('exit', createExitTexture)
 
@@ -297,3 +338,6 @@ export default function Room({ layout }: { layout: StoreLayout }) {
     </group>
   )
 }
+
+// redrawn only if the floor plan changes, not each time the screen around the store does
+export default memo(Room)

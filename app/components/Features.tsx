@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { Movie } from '../lib/movies'
 import Culled from './Culled'
 import {
@@ -83,7 +84,7 @@ function StarTag({ placement }: { placement: Placement }) {
 // the crossing a poster stands at
 const crossingOf = ([x, z]: [number, number]): Crossing => [Math.round(x / PITCH), Math.max(0, Math.round(-z / PITCH))]
 
-export default function Features({ movies, layout }: { movies: Movie[]; layout: StoreLayout }) {
+function Features({ movies, layout }: { movies: Movie[]; layout: StoreLayout }) {
   return (
     <>
       {layout.posters.map((spot) => (
@@ -99,3 +100,5 @@ export default function Features({ movies, layout }: { movies: Movie[]; layout: 
     </>
   )
 }
+
+export default memo(Features)

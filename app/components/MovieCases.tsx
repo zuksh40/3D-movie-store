@@ -1,12 +1,12 @@
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import type { Movie } from '../lib/movies'
 import { TILE_SCALE, type Atlas } from './atlas'
-import { CASE, type Placement, type ShelfRun } from './dimensions'
+import { CASE, runPoint, type Placement, type ShelfRun } from './dimensions'
 import { createStoreMaterial } from './lighting'
 import { loadImage } from './posters'
-import { canSee } from './Culled'
+import { canSee, culling } from './Culled'
 import { SECTION_STYLE } from './textures'
 
 export const MOVIE_GROUP = 'movie-covers'
@@ -59,8 +59,6 @@ function createCases(movies: Movie[], placements: Placement[], atlas: Atlas) {
   const instanced: THREE.InstancedMesh[] = []
   const color = new THREE.Color()
 
-  // the front cover of each movie, for the sharper close-up pictures
-  const fronts: { movieIndex: number; matrix: THREE.Matrix4; position: THREE.Vector3 }[] = []
 
   // each run of shelving is its own group, so far ones can be skipped entirely
   const runs = new Map<ShelfRun, Placement[]>()
@@ -72,6 +70,9 @@ function createCases(movies: Movie[], placements: Placement[], atlas: Atlas) {
 
   const groups = [...runs].map(([run, list]) => {
     const group = new THREE.Group()
+    group.userData.run = run
+    // the front cover of each movie, for the sharper close-up pictures
+    const fronts: Front[] = []
     const cases = list.flatMap((placement) => caseTransforms(placement).map((object, copy) => {
       const body = object.matrix.clone()
       // the cover lies just in front of its case
@@ -108,12 +109,11 @@ function createCases(movies: Movie[], placements: Placement[], atlas: Atlas) {
       group.add(covers)
     })
 
-    return { run, group }
+    return { run, group, fronts }
   })
 
   return {
     groups,
-    fronts,
     dispose() {
       instanced.forEach((mesh) => mesh.dispose())
       geometries.forEach((geometry) => geometry.dispose())
@@ -122,6 +122,21 @@ function createCases(movies: Movie[], placements: Placement[], atlas: Atlas) {
       bodyMaterial.dispose()
     },
   }
+}
+
+type Front = { movieIndex: number; matrix: THREE.Matrix4; position: THREE.Vector3 }
+
+// whether any part of a run's shelves lies within `reach` of the visitor
+export function canReach(group: THREE.Object3D, viewer: THREE.Vector3, reach: number) {
+  const run = group.userData.run as ShelfRun | undefined
+  if (!run) return true
+  const [ax, az] = runPoint(run, 0)
+  const [bx, bz] = runPoint(run, run.length)
+  const dx = bx - ax
+  const dz = bz - az
+  const t = Math.min(1, Math.max(0, ((viewer.x - ax) * dx + (viewer.z - az) * dz) / (dx * dx + dz * dz)))
+  // a little over, as covers sit slightly off the run's own line
+  return Math.hypot(viewer.x - ax - dx * t, viewer.z - az - dz * t) < reach + 0.2
 }
 
 // A few sharper pictures that are moved onto whichever covers are closest
@@ -149,12 +164,18 @@ function createSharpCovers(movies: Movie[]) {
 
   return {
     meshes: slots.map((slot) => slot.mesh),
-    update(fronts: ReturnType<typeof createCases>['fronts'], viewer: THREE.Vector3) {
-      const nearest = fronts
-        .map((front) => ({ front, distance: front.position.distanceTo(viewer) }))
-        .filter(({ front, distance }) => distance < SHARP_DISTANCE && movies[front.movieIndex].posterUrl)
-        .sort((a, b) => a.distance - b.distance)
-        .slice(0, SHARP_COUNT)
+    update(byRun: ReturnType<typeof createCases>['groups'], viewer: THREE.Vector3) {
+      const close: { front: Front; distance: number }[] = []
+      for (const { group, fronts } of byRun) {
+        if (!group.visible || !canReach(group, viewer, SHARP_DISTANCE)) continue
+        for (const front of fronts) {
+          const squared = front.position.distanceToSquared(viewer)
+          if (squared < SHARP_DISTANCE * SHARP_DISTANCE && movies[front.movieIndex].posterUrl) {
+            close.push({ front, distance: Math.sqrt(squared) })
+          }
+        }
+      }
+      const nearest = close.sort((a, b) => a.distance - b.distance).slice(0, SHARP_COUNT)
       const wanted = new Set(nearest.map(({ front }) => front.movieIndex))
       slots.filter((slot) => slot.movieIndex >= 0 && !wanted.has(slot.movieIndex)).forEach(clear)
 
@@ -169,7 +190,7 @@ function createSharpCovers(movies: Movie[]) {
         start(slot, front, distance)
       }
 
-      function start(slot: (typeof slots)[number], front: (typeof fronts)[number], distance: number) {
+      function start(slot: (typeof slots)[number], front: Front, distance: number) {
       const { movieIndex, matrix } = front
       const request = ++slot.request
       slot.movieIndex = movieIndex
@@ -200,7 +221,7 @@ function createSharpCovers(movies: Movie[]) {
   }
 }
 
-export default function MovieCases({ movies, placements, atlas }: {
+function MovieCases({ movies, placements, atlas }: {
   movies: Movie[]
   placements: Placement[]
   atlas: Atlas
@@ -228,9 +249,9 @@ export default function MovieCases({ movies, placements, atlas }: {
   }, [movies, placements, atlas])
 
   useFrame(({ camera }) => {
-    if (!built.current || frame.current++ % FRAMES_BETWEEN_PASSES !== 0) return
+    if (!built.current || (frame.current++ % FRAMES_BETWEEN_PASSES !== 0 && !culling.showAll)) return
     showNearbyRuns(built.current.cases.groups, camera.position)
-    built.current.sharp.update(built.current.cases.fronts, camera.position)
+    built.current.sharp.update(built.current.cases.groups, camera.position)
   })
 
   return (
@@ -244,3 +265,5 @@ export default function MovieCases({ movies, placements, atlas }: {
 function showNearbyRuns(groups: ReturnType<typeof createCases>['groups'], viewer: THREE.Vector3) {
   for (const { run, group } of groups) group.visible = canSee(run.edge.from, run.edge.to, viewer)
 }
+
+export default memo(MovieCases)

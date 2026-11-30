@@ -46,7 +46,16 @@ The movies are popular titles rated up to R in the US, and the series are popula
 
 TMDB has no awards data. The winners of ten categories, from the 2007 to the 2026 ceremony, are listed in `app/lib/awards.ts`, taken from Wikipedia's page for each ceremony. Add each new ceremony there; the room at the end of the aisle follows the newest Best Picture. The aisle holds 160 films. "Academy Awards" is a trademark of the Academy of Motion Picture Arts and Sciences, so check the rules for using it before publishing the site.
 
-The figure in the winner's room is a simple stand-in, not a likeness of the actor.
+In the winner's room, the winning film's case rests on a velvet cushion in the middle, and can be picked up like any other. The figure in the corner shows the lead as the film's artwork does: the body, hair and rifle are modelled in code, and the face is TMDB's portrait of the actor laid over the sculpted head (`app/components/CharacterFigure.tsx`, `characterShapes.ts`). It is made for this winner only: a new one needs new clothes, and the measurements of its portrait added to `PORTRAITS`. To use a sculpted or scanned model instead, put it at `public/models/lead-character.glb` and set `CUSTOM_MODEL`. A real person's likeness has rights of its own, so check them before publishing the site.
+
+## Keeping it smooth
+
+- Every part of the store is drawn once behind the loading screen, so nothing is prepared while walking.
+- Ceiling light is worked out at the corners of shapes. Cut any new large surface into pieces with `lightSegments` from `lighting.tsx`.
+- Use `StoreSurface` for materials, so that surfaces that look alike share one. Say so with `copies` on instanced shapes.
+- Things that never move are frozen once the store is ready. Mark anything animated with `userData={{ moves: true }}`.
+- Keep values that change often out of the state of `Store`, as the crosshair's target is in `aim.ts`.
+- Judge speed with a production build (`npm run build`, then `npm start`).
 
 ## Where things are
 
@@ -55,6 +64,7 @@ The figure in the winner's room is a simple stand-in, not a likeness of the acto
 | `app/components/dimensions.ts` | Measurements and the floor plan |
 | `app/components/themes.ts` | How the movie, series and winners' wings look |
 | `app/components/WinnerRoom.tsx` | The room of the latest Best Picture |
+| `app/components/decorShapes.ts` | The lamps and props that give each section its mood |
 | `app/lib/awards.ts` | The list of award winners |
 | `app/components/lighting.tsx` | Ceiling light, calculated in a shader instead of with real lights |
 | `app/components/atlas.ts` | Packs all shelf posters into a few large textures |

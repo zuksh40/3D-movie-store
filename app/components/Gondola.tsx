@@ -4,7 +4,9 @@ import {
   CABINET_TOP, CASE, CEILING_HEIGHT, COLUMN_SPACING, SHELF_BACK, SHELF_FRONT,
   columnCenter, shelvesOf, type ShelfRun, type Wing,
 } from './dimensions'
-import { StoreSurface } from './lighting'
+import { DecorMeshes } from './Decor'
+import { DECOR_COLUMNS, hasDecor, runDecor } from './decorShapes'
+import { LIGHT_DETAIL, StoreSurface, lightSegments } from './lighting'
 import { createHeaderTexture, createRandom, createStackSpineTexture } from './textures'
 import { THEMES, woodGrain } from './themes'
 import { useSharedTexture } from './useTexture'
@@ -24,7 +26,11 @@ function boardsOf(wing: Wing) {
 type Box = { position: [number, number, number]; scale: [number, number, number]; color?: string }
 
 // many boxes drawn in one go
-function Boxes({ boxes, children }: { boxes: Box[]; children: React.ReactNode }) {
+function Boxes({ boxes, geometry, children }: {
+  boxes: Box[]
+  geometry?: THREE.BufferGeometry
+  children: React.ReactNode
+}) {
   const ref = useRef<THREE.InstancedMesh>(null)
 
   useLayoutEffect(() => {
@@ -46,8 +52,8 @@ function Boxes({ boxes, children }: { boxes: Box[]; children: React.ReactNode })
 
   if (!boxes.length) return null
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, boxes.length]}>
-      <boxGeometry />
+    <instancedMesh ref={ref} args={[geometry, undefined, boxes.length]}>
+      {geometry ? null : <boxGeometry />}
       {children}
     </instancedMesh>
   )
@@ -57,6 +63,31 @@ const SPINE_COLORS = [
   '#1b1b1f', '#1b1b1f', '#26262b', '#a3161c', '#e9e6dc', '#1d4f91',
   '#d9a514', '#126b57', '#6d2077', '#c8551a', '#7f8b95',
 ]
+
+// a box without its back and underside, which are never seen on a shelf
+function createSpineGeometry() {
+  const geometry = new THREE.BoxGeometry()
+  const index = [...geometry.index!.array]
+  geometry.setIndex([...index.slice(0, 18), ...index.slice(24, 30)])
+  geometry.clearGroups()
+  return geometry
+}
+let spineGeometry: THREE.BufferGeometry | null = null
+
+// cuts a long or tall box into short pieces, so the light can vary along it
+function inPieces({ position: [x, y, z], scale: [w, h, d], color }: Box): Box[] {
+  const columns = Math.ceil(w / (LIGHT_DETAIL * 1.4))
+  const rows = Math.ceil(h / (LIGHT_DETAIL * 1.8))
+  return Array.from({ length: columns * rows }, (_, i) => ({
+    position: [
+      x - w / 2 + ((i % columns) + 0.5) * (w / columns),
+      y - h / 2 + (Math.floor(i / columns) + 0.5) * (h / rows),
+      z,
+    ],
+    scale: [w / columns, h / rows, d],
+    color,
+  }))
+}
 
 // The stacks of cases seen from their spines. They are plain decoration, not movies.
 function makeSpines(run: ShelfRun, movieSlots: Set<string>, seed: number) {
@@ -97,6 +128,8 @@ function makeSpines(run: ShelfRun, movieSlots: Set<string>, seed: number) {
       const count = 1 + Math.floor(random() * 3)
       const center = column * COLUMN_SPACING
       const u = run.reverse ? run.length - center : center
+      // the lamps and props need their places by the uprights
+      if (hasDecor(run.category) && DECOR_COLUMNS.some((c) => Math.abs(u - c * COLUMN_SPACING) < 0.01)) continue
       cluster(u - count * 0.016, count, top, u + 0.07)
     }
     // places without a movie get stacks, so no shelf looks empty
@@ -128,13 +161,11 @@ export default function Gondola({ run, movieSlots, seed }: { run: ShelfRun; movi
     ]
     const lips: Box[] = []
     const tops: Box[] = []
-    const rails: Box[] = []
     const boards = boardsOf(run.edge.wing)
     for (const top of boards.all) {
       frame.push(along(top - BOARD / 2, BOARD, DEPTH, MIDDLE))
       lips.push(along(top - BOARD / 2, 0.042, 0.012, SHELF_FRONT + 0.004))
       tops.push(along(top + 0.001, 0.002, DEPTH - 0.016, MIDDLE - 0.006))
-      rails.push(along(top + 0.028, 0.034, 0.004, SHELF_FRONT + 0.006))
     }
 
     // little price labels clipped to the shelf edges
@@ -163,46 +194,51 @@ export default function Gondola({ run, movieSlots, seed }: { run: ShelfRun; movi
       frame.push({ position: [u, CABINET_TOP / 2, MIDDLE - 0.01], scale: [0.03, CABINET_TOP, DEPTH - 0.02] })
     }
 
-    // the boards, shelf tops, edges and price tags share one material, so they are drawn together
+    // the wall above the cabinet, boards, shelf tops, edges and price tags share one material,
+    // so they are drawn together
     const paint = (boxes: Box[], color: string) => boxes.map((box) => ({ color, ...box }))
+    const wall: Box = {
+      position: [length / 2, (CABINET_TOP + CEILING_HEIGHT) / 2, -SHELF_BACK - 0.008],
+      scale: [length, CEILING_HEIGHT - CABINET_TOP, 0.006],
+      color: '#141416',
+    }
     const woodwork = [
-      ...paint(frame, theme.frame.color), ...paint(lips, theme.lip), ...paint(tops, theme.shelfTop), ...tags,
+      ...[wall, ...paint(frame, theme.frame.color), ...paint(lips, theme.lip), ...paint(tops, theme.shelfTop)]
+        .flatMap(inPieces),
+      ...tags,
     ]
 
-    return { woodwork, rails, spines: makeSpines(run, movieSlots, seed) }
+    return { woodwork, spines: makeSpines(run, movieSlots, seed) }
   }, [run, movieSlots, seed, length, theme])
+
+  const decor = runDecor(run.category, length)
+  spineGeometry ??= createSpineGeometry()
 
   return (
     <group position={run.position} rotation={[0, run.rotation, 0]}>
-      {/* wall above the cabinet, up to the ceiling */}
-      <mesh position={[length / 2, (CABINET_TOP + CEILING_HEIGHT) / 2, -SHELF_BACK - 0.004]}>
-        <planeGeometry args={[length, CEILING_HEIGHT - CABINET_TOP]} />
-        <StoreSurface color="#141416" />
-      </mesh>
       <mesh position={[length / 2, CABINET_TOP / 2, -SHELF_BACK + 0.006]}>
-        <planeGeometry args={[length, CABINET_TOP]} />
+        <planeGeometry args={[length, CABINET_TOP, lightSegments(length), lightSegments(CABINET_TOP)]} />
         <StoreSurface map={backing} />
       </mesh>
 
       <Boxes boxes={parts.woodwork}>
         <StoreSurface
+          copies="coloured"
           shine={theme.frame.shine}
           glow={run.edge.wing === 'winners' ? 0.04 : 0}
           map={theme.frame.wood ? wood : undefined}
         />
       </Boxes>
-      <Boxes boxes={parts.rails}>
-        <StoreSurface color="#cfe4ee" transparent opacity={0.14} depthWrite={false} shine={0.8} />
-      </Boxes>
-      <Boxes boxes={parts.spines}>
-        <StoreSurface map={spineMap} shine={0.14} />
+      <Boxes boxes={parts.spines} geometry={spineGeometry}>
+        <StoreSurface copies="coloured" map={spineMap} shine={0.14} />
       </Boxes>
 
       {/* section header above the top shelf */}
       <mesh position={[length / 2, CABINET_TOP + 0.23, -0.07]}>
-        <planeGeometry args={[length, 0.42]} />
+        <planeGeometry args={[length, 0.42, lightSegments(length), 2]} />
         <StoreSurface map={header} glow={theme.neon ? 0.45 : 0.2} shine={0.08} />
       </mesh>
+      {decor && <DecorMeshes shapes={decor} />}
       {theme.neon && (
         <mesh position={[length / 2, CABINET_TOP + 0.015, -0.055]}>
           <boxGeometry args={[length, 0.014, 0.014]} />

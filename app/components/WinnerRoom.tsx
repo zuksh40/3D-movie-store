@@ -1,9 +1,12 @@
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import type { Winner } from '../lib/movies'
-import Culled from './Culled'
+import type { Movie, Winner } from '../lib/movies'
+import CharacterFigure from './CharacterFigure'
+import Culled, { culling } from './Culled'
 import { CEILING_HEIGHT, ROOM, type StoreLayout } from './dimensions'
+import { useReflections } from './roomMaterials'
+import Showpiece from './Showpiece'
 import { createRedCarpetTexture, createWinnersCeilingTexture } from './textures'
 import {
   createAwardsPlaque, createDoorSign, createFeatureWall, createLightPool, createPlinthPlate,
@@ -11,7 +14,7 @@ import {
 } from './winnerTextures'
 
 // The room at the end of the winners' aisle. It lights itself: its pictures glow like projections,
-// and two spotlights pick out the figure in the middle.
+// and spotlights pick out the winning film in the middle and its lead in the corner.
 
 const DOOR_HEIGHT = 2.35
 const DOOR_OPENS_WITHIN = 3.4
@@ -59,58 +62,6 @@ function Picture({ map, width, height, position, rotation = 0, shade = '#ffffff'
   )
 }
 
-// A simple standing figure made of smooth shapes. It is not a likeness of the actor; the portrait
-// and the plate say who it stands for.
-function Figure() {
-  const bronze = useMemo(() => new THREE.MeshStandardMaterial({ color: '#8a6a3c', metalness: 0.65, roughness: 0.34 }), [])
-  const coat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#4d3a22', metalness: 0.55, roughness: 0.45 }), [])
-  useEffect(() => () => {
-    bronze.dispose()
-    coat.dispose()
-  }, [bronze, coat])
-
-  // the outline of the body from hips to neck, spun around the upright axis
-  const torso = useMemo(() => [
-    [0, 0], [0.17, 0.01], [0.155, 0.12], [0.145, 0.22], [0.175, 0.38], [0.2, 0.5], [0.17, 0.57], [0.07, 0.61], [0, 0.61],
-  ].map(([x, y]) => new THREE.Vector2(x, y)), [])
-
-  const limb = (key: string, position: [number, number, number], radius: number, length: number, tilt: number, material: THREE.Material) => (
-    <mesh key={key} position={position} rotation={[0, 0, tilt]} material={material}>
-      <capsuleGeometry args={[radius, length, 8, 20]} />
-    </mesh>
-  )
-
-  return (
-    <group>
-      {[-1, 1].map((side) => (
-        <group key={side}>
-          {/* shoe, shin and thigh */}
-          <mesh position={[side * 0.13, 0.035, 0.05]} scale={[1, 0.6, 1.8]} material={coat}>
-            <sphereGeometry args={[0.065, 20, 14]} />
-          </mesh>
-          {limb('shin', [side * 0.125, 0.28, 0], 0.058, 0.38, side * 0.03, coat)}
-          {limb('thigh', [side * 0.095, 0.69, 0], 0.074, 0.36, side * 0.06, coat)}
-          {/* upper arm, forearm and hand */}
-          {limb('arm', [side * 0.235, 1.27, 0], 0.052, 0.25, side * 0.17, coat)}
-          {limb('forearm', [side * 0.278, 0.99, 0.015], 0.042, 0.25, side * 0.07, coat)}
-          <mesh position={[side * 0.29, 0.8, 0.025]} scale={[0.8, 1.25, 0.65]} material={bronze}>
-            <sphereGeometry args={[0.045, 18, 14]} />
-          </mesh>
-        </group>
-      ))}
-      <mesh position={[0, 0.87, 0]} scale={[1.12, 1, 0.68]} material={coat}>
-        <latheGeometry args={[torso, 36]} />
-      </mesh>
-      <mesh position={[0, 1.52, 0]} material={bronze}>
-        <cylinderGeometry args={[0.052, 0.062, 0.1, 20]} />
-      </mesh>
-      <mesh position={[0, 1.65, 0.005]} scale={[0.88, 1.12, 0.95]} material={bronze}>
-        <sphereGeometry args={[0.11, 32, 24]} />
-      </mesh>
-    </group>
-  )
-}
-
 function Doors({ near }: { near: number }) {
   const left = useRef<THREE.Group>(null)
   const right = useRef<THREE.Group>(null)
@@ -127,7 +78,7 @@ function Doors({ near }: { near: number }) {
   return (
     <>
       {[-1, 1].map((side) => (
-        <group key={side} ref={side === -1 ? left : right} position={[side * width, 0, near]}>
+        <group key={side} ref={side === -1 ? left : right} position={[side * width, 0, near]} userData={{ moves: true }}>
           <group position={[(-side * width) / 2, DOOR_HEIGHT / 2, 0]}>
             <mesh>
               <boxGeometry args={[width - 0.008, DOOR_HEIGHT, 0.06]} />
@@ -185,7 +136,17 @@ function DoorWall({ near }: { near: number }) {
   )
 }
 
-function Interior({ winner, layout }: { winner: Winner; layout: StoreLayout }) {
+// the winner's entry in the catalogue; a stand-in built from what the room knows, if it has none
+function findShowpiece(winner: Winner, movies: Movie[]) {
+  const index = movies.findIndex((m) => m.category === 'oscar' && m.title === winner.title)
+  const movie: Movie = movies[index] ?? {
+    id: 'winner', category: 'oscar', title: winner.title, year: winner.year, overview: winner.tagline,
+    rating: null, posterUrl: winner.posterUrl, awards: winner.awards,
+  }
+  return { index, movie }
+}
+
+function Interior({ winner, layout, movies }: { winner: Winner; layout: StoreLayout; movies: Movie[] }) {
   const { near, far, centerZ } = layout.room
   const leftWall = useCanvas(() => createSceneWall(winner.scenes.slice(0, 3)), winner)
   const rightWall = useCanvas(() => createSceneWall(winner.scenes.slice(4, 7)), winner)
@@ -205,8 +166,14 @@ function Interior({ winner, layout }: { winner: Winner; layout: StoreLayout }) {
     return map
   }, 'ceiling')
 
-  const [spotTarget] = useState(() => new THREE.Object3D())
+  const reflections = useReflections()
+  const showpiece = useMemo(() => findShowpiece(winner, movies), [winner, movies])
+  const [caseTarget] = useState(() => new THREE.Object3D())
+  const [figureTarget] = useState(() => new THREE.Object3D())
   const wallHeight = 2.85
+  const corner: [number, number] = [-(ROOM.halfWidth - ROOM.figureInset), far + ROOM.figureInset]
+  // turned to look at whoever stands by the film in the middle
+  const facing = Math.atan2(-corner[0], centerZ + 1 - corner[1])
 
   return (
     <group>
@@ -218,8 +185,8 @@ function Interior({ winner, layout }: { winner: Winner; layout: StoreLayout }) {
         <planeGeometry args={[ROOM.halfWidth * 2, ROOM.depth]} />
         <meshBasicMaterial map={ceiling} fog={false} />
       </mesh>
-      {/* pools of light under the figure and along the walls */}
-      {([[0, centerZ, 3.4], [-3.4, centerZ, 2.6], [3.4, centerZ, 2.6], [0, far + 1.3, 3]] as const).map(([x, z, size]) => (
+      {/* pools of light under the stand, the character and along the walls */}
+      {([[0, centerZ, 3.4], [corner[0], corner[1], 2.2], [-3.4, centerZ, 2.6], [3.4, centerZ, 2.6], [1.6, far + 1.3, 3]] as const).map(([x, z, size]) => (
         <mesh key={`${x}:${z}`} position={[x, 0.004, z]} rotation={[-Math.PI / 2, 0, 0]}>
           <planeGeometry args={[size, size]} />
           <meshBasicMaterial map={pool} transparent depthWrite={false} blending={THREE.AdditiveBlending} fog={false} />
@@ -245,38 +212,56 @@ function Interior({ winner, layout }: { winner: Winner; layout: StoreLayout }) {
       <Picture map={plaque} width={1.9} height={1.4} position={[-2.5, 1.6, near - 0.03]} rotation={Math.PI} />
       <Picture map={poster} width={1.15} height={1.72} position={[2.4, 1.55, near - 0.03]} rotation={Math.PI} />
 
-      {/* the stand and the figure of the lead */}
+      {/* the winning film, in the middle of the room */}
       <group position={[0, 0, centerZ]}>
-        <mesh position={[0, 0.14, 0]}>
-          <cylinderGeometry args={[0.55, 0.62, 0.28, 48]} />
+        <Showpiece winner={winner} movie={showpiece.movie} movieIndex={showpiece.index} reflections={reflections} />
+        <primitive object={caseTarget} position={[0, 1.2, 0]} />
+        <spotLight position={[0.55, 2.95, 1.35]} target={caseTarget} angle={0.55} penumbra={0.75} intensity={13} distance={6} color="#ffe5b8" />
+        <spotLight position={[-1.2, 2.7, -0.9]} target={caseTarget} angle={0.6} penumbra={0.9} intensity={7} distance={6} color="#ffd9c4" />
+      </group>
+
+      {/* its lead, on a low round stand in the corner */}
+      <group position={[corner[0], 0, corner[1]]} rotation={[0, facing, 0]}>
+        <mesh position={[0, 0.07, 0]}>
+          <cylinderGeometry args={[0.48, 0.53, 0.14, 56]} />
           <meshBasicMaterial color="#150f09" fog={false} />
         </mesh>
-        <mesh position={[0, 0.285, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.55, 0.014, 12, 64]} />
+        <mesh position={[0, 0.143, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.48, 0.012, 12, 72]} />
           <meshBasicMaterial color="#e0b850" fog={false} />
         </mesh>
-        <Picture map={plate} width={0.64} height={0.16} position={[0, 0.14, 0.625]} />
-        <group position={[0, 0.29, 0]}>
-          <Figure />
+        <Picture map={plate} width={0.52} height={0.13} position={[0, 0.07, 0.535]} />
+        <group position={[0, 0.145, 0]}>
+          <CharacterFigure reflections={reflections} portraitUrl={winner.lead?.photoUrl ?? null} />
         </group>
-        <primitive object={spotTarget} position={[0, 1.2, 0]} />
-        <hemisphereLight args={['#fff0d0', '#3a0c10', 0.55]} />
-        <spotLight position={[1.3, 2.9, 1.6]} target={spotTarget} angle={0.6} penumbra={0.7} intensity={22} distance={7} color="#ffe2ae" />
-        <spotLight position={[-1.5, 2.8, -0.6]} target={spotTarget} angle={0.65} penumbra={0.8} intensity={12} distance={7} color="#bcd0ff" />
+        <primitive object={figureTarget} position={[0, 1.3, 0]} />
+        {/* a warm light from the front, and a cool one behind to edge the figure out of the dark */}
+        <spotLight position={[0.9, 2.85, 1.5]} target={figureTarget} angle={0.55} penumbra={0.7} intensity={11.5} distance={6} color="#fff0dc" />
+        <spotLight position={[-0.7, 2.8, -0.55]} target={figureTarget} angle={0.7} penumbra={0.8} intensity={9} distance={5} color="#b9ccff" />
       </group>
+      <hemisphereLight args={['#fff0d8', '#3a0c14', 0.75]} />
     </group>
   )
 }
 
-export default function WinnerRoom({ layout }: { layout: StoreLayout }) {
+function WinnerRoom({ layout, movies, onReady }: {
+  layout: StoreLayout
+  movies: Movie[]
+  onReady: () => void
+}) {
   const winner = useWinner()
+  // reported once the room's contents have been put in place
+  useEffect(() => {
+    if (winner) onReady()
+  }, [winner, onReady])
   const inside = useRef<THREE.Group>(null)
   const { near } = layout.room
   const sign = useCanvas(() => (winner ? createDoorSign(winner) : new THREE.Texture()), winner)
 
   useFrame(({ camera }) => {
     // only drawn from close enough to look through the doorway
-    inside.current!.visible = camera.position.z < near + 5 && Math.abs(camera.position.x) < ROOM.halfWidth + 1
+    inside.current!.visible = culling.showAll
+      || (camera.position.z < near + 3.6 && Math.abs(camera.position.x) < ROOM.halfWidth + 1)
   })
 
   return (
@@ -293,8 +278,10 @@ export default function WinnerRoom({ layout }: { layout: StoreLayout }) {
       </Culled>
       {/* hidden from the start, but always present, so the lights never come and go */}
       <group ref={inside}>
-        {winner && <Interior winner={winner} layout={layout} />}
+        {winner && <Interior winner={winner} layout={layout} movies={movies} />}
       </group>
     </>
   )
 }
+
+export default memo(WinnerRoom)

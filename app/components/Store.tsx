@@ -1,11 +1,14 @@
 'use client'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { PerformanceMonitor, PointerLockControls } from '@react-three/drei'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import type { Movie, MovieCatalog } from '../lib/movies'
 import { placeholderCatalog } from '../lib/placeholders'
+import { createAimStore } from './aim'
 import Aimer from './Aimer'
+import Crosshair from './Crosshair'
+import { Flicker } from './Decor'
 import { buildAtlas, type Atlas } from './atlas'
 import Features from './Features'
 import InspectView from './InspectView'
@@ -13,10 +16,15 @@ import { EYE_HEIGHT, FOG, getStoreLayout, isWalkable, type StoreLayout } from '.
 import Lights from './Lights'
 import MovieCases from './MovieCases'
 import Room from './Room'
+import WarmUp from './WarmUp'
 import WinnerRoom from './WinnerRoom'
 
 // the longest stretch of time one frame may move the visitor by
 const MAX_FRAME_SECONDS = 0.1
+// reused every frame, so walking leaves nothing behind to clean up
+const forward = new THREE.Vector3()
+const right = new THREE.Vector3()
+const move = new THREE.Vector3()
 
 function Player({ paused, layout }: { paused: boolean; layout: StoreLayout }) {
   const { camera } = useThree()
@@ -46,13 +54,12 @@ function Player({ paused, layout }: { paused: boolean; layout: StoreLayout }) {
   useFrame(({ camera }, dt) => {
     if (paused) return
     const speed = keys.current.ShiftLeft ? 5 : 2.8
-    const forward = new THREE.Vector3()
     camera.getWorldDirection(forward)
     forward.y = 0
     forward.normalize()
-    const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize()
+    right.crossVectors(forward, camera.up).normalize()
 
-    const move = new THREE.Vector3()
+    move.set(0, 0, 0)
     if (keys.current.KeyW) move.add(forward)
     if (keys.current.KeyS) move.sub(forward)
     if (keys.current.KeyD) move.add(right)
@@ -71,7 +78,7 @@ function Player({ paused, layout }: { paused: boolean; layout: StoreLayout }) {
 
 // canvas pixels per screen pixel
 const MAX_RESOLUTION = 1.1
-const MIN_RESOLUTION = 0.85
+const MIN_RESOLUTION = 0.75
 
 function useMovieCatalog() {
   const [catalog, setCatalog] = useState<MovieCatalog | null>(null)
@@ -91,16 +98,6 @@ function useMovieCatalog() {
   }, [])
 
   return catalog
-}
-
-// The first frames upload every picture to the graphics card and can stall for a moment,
-// so the loading screen stays up until a few of them are done.
-function WarmUp({ onDone }: { onDone: () => void }) {
-  const frames = useRef(0)
-  useFrame(() => {
-    if (++frames.current === 4) onDone()
-  })
-  return null
 }
 
 // downloads every poster before the doors open
@@ -140,11 +137,15 @@ function usePosterAtlas(movies: Movie[] | undefined, layout: StoreLayout | null)
 export default function Store() {
   const catalog = useMovieCatalog()
   const [warm, setWarm] = useState(false)
-  // indexes into catalog.movies
-  const [aimed, setAimed] = useState<number | null>(null)
+  const roomReady = useRef(false)
+  const onRoomReady = useCallback(() => {
+    roomReady.current = true
+  }, [])
+  const isRoomReady = useCallback(() => roomReady.current, [])
+  const [aim] = useState(createAimStore)
+  // an index into catalog.movies
   const [inspected, setInspected] = useState<number | null>(null)
   const inspecting = inspected !== null
-  const aimedMovie = aimed === null ? undefined : catalog?.movies[aimed]
   // the aisles are as long as the movies need, so the room waits for the list
   const layout = useMemo(() => (catalog ? getStoreLayout(catalog.movies) : null), [catalog])
   const { atlas, failed, progress } = usePosterAtlas(catalog?.movies, layout)
@@ -156,16 +157,17 @@ export default function Store() {
 
   // a click while the mouse is captured picks the case under the crosshair
   useEffect(() => {
-    if (inspecting || aimed === null) return
+    if (inspecting) return
     const pick = () => {
+      const aimed = aim.get()
       // the click that first captures the mouse arrives before the lock does, so it is ignored
-      if (!document.pointerLockElement) return
+      if (aimed === null || !document.pointerLockElement) return
       document.exitPointerLock()
       setInspected(aimed)
     }
     document.addEventListener('click', pick)
     return () => document.removeEventListener('click', pick)
-  }, [aimed, inspecting])
+  }, [aim, inspecting])
 
   return (
     <div style={{ width: '100vw', height: '100vh', position: 'relative' }}>
@@ -177,12 +179,13 @@ export default function Store() {
         // the blurred store behind the inspect view is a still picture, so it needn't be redrawn
         frameloop={inspecting ? 'never' : 'always'}
       >
-        <PerformanceMonitor
-          bounds={() => [42, 56]}
-          flipflops={4}
-          onDecline={() => setResolution((r) => Math.max(MIN_RESOLUTION, r - 0.15))}
-          onIncline={() => setResolution((r) => Math.min(MAX_RESOLUTION, r + 0.15))}
-        />
+        {/* it only ever steps down: each change rebuilds the screen's buffers, which itself stutters */}
+        {open && (
+          <PerformanceMonitor
+            bounds={() => [45, 200]}
+            onDecline={() => setResolution((r) => Math.max(MIN_RESOLUTION, r - 0.15))}
+          />
+        )}
         <color attach="background" args={['#000000']} />
         {/* the far end of each aisle fades into darkness */}
         <fog attach="fog" args={['#000000', FOG.near, FOG.far]} />
@@ -193,35 +196,17 @@ export default function Store() {
             <Room layout={layout} />
             <MovieCases movies={catalog.movies} placements={layout.placements} atlas={atlas} />
             <Features movies={catalog.movies} layout={layout} />
-            <WinnerRoom layout={layout} />
+            <WinnerRoom layout={layout} movies={catalog.movies} onReady={onRoomReady} />
+            <Flicker />
             <Player paused={inspecting} layout={layout} />
-            {!warm && <WarmUp onDone={() => setWarm(true)} />}
+            {!warm && <WarmUp isReady={isRoomReady} onDone={() => setWarm(true)} />}
           </>
         )}
-        <Aimer onAim={setAimed} />
+        <Aimer onAim={aim.set} />
         {!inspecting && <PointerLockControls selector="#store-root" />}
       </Canvas>
 
-      {/* crosshair, with the name of whatever it points at */}
-      <div
-        style={{
-          position: 'absolute', top: '50%', left: '50%', width: aimedMovie ? 10 : 6, height: aimedMovie ? 10 : 6,
-          transform: 'translate(-50%, -50%)', borderRadius: '50%', pointerEvents: 'none',
-          background: aimedMovie ? '#ffd45e' : 'rgba(255, 255, 255, 0.6)',
-        }}
-      />
-      {aimedMovie && (
-        <div
-          style={{
-            position: 'absolute', top: 'calc(50% + 18px)', left: 0, right: 0, textAlign: 'center',
-            color: '#fff', fontFamily: 'sans-serif', textShadow: '0 1px 4px #000', pointerEvents: 'none',
-          }}
-        >
-          {aimedMovie.title}
-          {aimedMovie.awards && ` · ★ ${aimedMovie.awards.length} Academy Award${aimedMovie.awards.length > 1 ? 's' : ''}`}
-          {' · click to inspect'}
-        </div>
-      )}
+      <Crosshair aim={aim} movies={catalog?.movies} />
 
       {!open && (
         // covers the store until it is ready, and keeps clicks from capturing the mouse early

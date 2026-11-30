@@ -3,8 +3,7 @@ import type { Movie } from '../lib/movies'
 import { drawTitleCard, loadImage, TITLE_CARD } from './posters'
 
 // All shelf posters are packed into a few large pictures, so the graphics card can draw a whole
-// shelf of different movies at once. The sheet with the posters nearest the entrance is ready
-// before the doors open; the others fill in behind the loading screen's back.
+// shelf of different movies at once, and nothing has to arrive while the visitor is walking.
 
 const SIZE = 4096
 const TILE = { width: 92, height: 138 } // one of TMDB's own poster sizes
@@ -36,8 +35,8 @@ function download(url: string) {
   })
 }
 
-// `order` lists the movies from the most urgently needed to the least.
-// Resolves once the first sheet is full.
+// `order` lists the movies from the nearest the entrance to the furthest, which keeps neighbours
+// on the same sheet. Everything is ready when it resolves.
 export async function buildAtlas(
   movies: Movie[], order: number[], onProgress: (fraction: number) => void, signal: AbortSignal,
 ) {
@@ -92,7 +91,7 @@ export async function buildAtlas(
     }
   }
 
-  const paintRange = async (first: number, end: number, each?: (done: number) => void) => {
+  const paintRange = async (first: number, end: number, each: (done: number) => void) => {
     let next = first
     let done = 0
     await Promise.all(Array.from({ length: DOWNLOADS_AT_ONCE }, async () => {
@@ -100,22 +99,15 @@ export async function buildAtlas(
         await paint(next++)
         done++
         // a cancelled run must not move the progress bar of the one that replaced it
-        if (!signal.aborted) each?.(done)
+        if (!signal.aborted) each(done)
       }
     }))
   }
 
-  const firstSheet = Math.min(order.length, PER_SHEET)
-  await paintRange(0, firstSheet, (done) => onProgress(done / firstSheet))
-
-  // the rest arrive while the visitor looks around; each sheet is sent to the graphics card once
-  const fillRest = async () => {
-    for (let sheet = 1; sheet < sheets.length && !signal.aborted; sheet++) {
-      await paintRange(sheet * PER_SHEET, Math.min(order.length, (sheet + 1) * PER_SHEET))
-      if (!signal.aborted) sheets[sheet].needsUpdate = true
-    }
-  }
-  fillRest().catch((error) => console.error(error))
+  await paintRange(0, order.length, (done) => onProgress(done / order.length))
+  sheets.forEach((texture) => {
+    texture.needsUpdate = true
+  })
 
   const atlas: Atlas = {
     sheets,

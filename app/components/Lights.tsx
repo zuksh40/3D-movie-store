@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { CEILING_HEIGHT, type StoreLayout, type Wing } from './dimensions'
 import { StoreSurface } from './lighting'
@@ -55,7 +55,7 @@ function WingLamps({ wing, lights }: { wing: Wing; lights: Panel[] }) {
   return (
     <>
       <PanelParts panels={panels} part={FRAME} round={lamp.round}>
-        <StoreSurface color={lamp.frame} glow={0.1} shine={0.3} />
+        <StoreSurface copies="plain" color={lamp.frame} glow={0.1} shine={0.3} />
       </PanelParts>
       {/* the glowing diffusers */}
       <PanelParts panels={panels} part={DIFFUSER} round={lamp.round}>
@@ -70,7 +70,7 @@ function WingLamps({ wing, lights }: { wing: Wing; lights: Panel[] }) {
   )
 }
 
-export default function Lights({ layout }: { layout: StoreLayout }) {
+function Lights({ layout }: { layout: StoreLayout }) {
   return (
     <>
       {(['movies', 'series', 'winners'] as const).map((wing) => (
@@ -79,3 +79,5 @@ export default function Lights({ layout }: { layout: StoreLayout }) {
     </>
   )
 }
+
+export default memo(Lights)

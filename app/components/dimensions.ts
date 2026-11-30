@@ -43,7 +43,16 @@ export const FOG = { near: 4.5, far: 15.5 }
 const ENTRANCE_END = 4.6
 
 // the room at the end of the winners' aisle
-export const ROOM = { halfWidth: 4.6, depth: 9.2, doorHalfWidth: 0.62, statueRadius: 0.95 }
+export const ROOM = {
+  halfWidth: 4.6,
+  depth: 9.2,
+  doorHalfWidth: 0.62,
+  // how close the visitor can come to the winning film's stand, in the middle
+  showpieceRadius: 1.14,
+  // the character stands in the far left corner: how far from the side and far walls
+  figureInset: 1.12,
+  figureRadius: 0.78,
+}
 
 export type Wing = 'movies' | 'series' | 'winners'
 
@@ -386,7 +395,8 @@ export function isWalkable(layout: StoreLayout, x: number, z: number) {
   // through the doorway
   const [, lastZ] = crossingPoint([0, 4])
   if (Math.abs(x) <= ROOM.doorHalfWidth - 0.2 && within(z, lastZ, near - 1)) return true
-  // inside the room, walking round the figure in the middle
+  // inside the room, walking round the stand in the middle and the character in the corner
   return Math.abs(x) <= ROOM.halfWidth - 0.8 && within(z, near - 0.7, far + 1.1)
-    && Math.hypot(x, z - centerZ) >= ROOM.statueRadius
+    && Math.hypot(x, z - centerZ) >= ROOM.showpieceRadius
+    && Math.hypot(x + ROOM.halfWidth - ROOM.figureInset, z - far - ROOM.figureInset) >= ROOM.figureRadius
 }
