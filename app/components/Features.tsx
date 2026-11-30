@@ -1,0 +1,103 @@
+import { useFrame } from '@react-three/fiber'
+import { useRef } from 'react'
+import * as THREE from 'three'
+import type { Movie } from '../lib/movies'
+import {
+  CASE, FOG, SHELF_FRONT, runPoint, type Placement, type PosterSpot, type StoreLayout,
+} from './dimensions'
+import { StoreSurface } from './lighting'
+import { createShowcaseTexture } from './posters'
+import { useDrawnTexture } from './useTexture'
+
+const ASPECT = 960 / 600
+const WALL_WIDTH = 0.82
+const STANDEE_WIDTH = 0.52
+
+function Showcase({ movie, spot }: { movie: Movie; spot: PosterSpot }) {
+  const ref = useRef<THREE.Group>(null)
+  const map = useDrawnTexture(() => createShowcaseTexture(movie, spot.movieIndex), 1, 1, movie.id)
+  const standing = spot.kind === 'standee'
+  const width = standing ? STANDEE_WIDTH : WALL_WIDTH
+  const height = width * ASPECT
+
+  useFrame(({ camera }) => {
+    // skipped while lost in the dark
+    ref.current!.visible =
+      Math.hypot(camera.position.x - spot.position[0], camera.position.z - spot.position[1]) < FOG.far
+  })
+
+  return (
+    <group ref={ref} position={[spot.position[0], 0, spot.position[1]]} rotation={[0, spot.rotation, 0]}>
+      {standing ? (
+        <>
+          {/* the wooden foot */}
+          <mesh position={[0, 0.025, 0]}>
+            <boxGeometry args={[width + 0.08, 0.05, 0.26]} />
+            <StoreSurface color="#191512" shine={0.2} />
+          </mesh>
+          {/* a cardboard stand, leaning back a little on its prop */}
+          <group position={[0, 0.05, 0.03]} rotation={[-0.09, 0, 0]}>
+            {/* short legs lift the poster towards eye level */}
+            {[-width * 0.32, width * 0.32].map((x) => (
+              <mesh key={x} position={[x, 0.2, -0.012]}>
+                <boxGeometry args={[0.05, 0.4, 0.016]} />
+                <StoreSurface color="#6b5334" />
+              </mesh>
+            ))}
+            <group position={[0, 0.38 + height / 2, 0]}>
+              <mesh>
+                <boxGeometry args={[width + 0.03, height + 0.03, 0.022]} />
+                <StoreSurface color="#6b5334" />
+              </mesh>
+              <mesh position={[0, 0, 0.013]}>
+                <planeGeometry args={[width, height]} />
+                <StoreSurface map={map} glow={0.42} shine={0.2} />
+              </mesh>
+            </group>
+          </group>
+        </>
+      ) : (
+        <group position={[0, 1.62, 0]}>
+          {/* a framed light box */}
+          <mesh>
+            <boxGeometry args={[width + 0.07, height + 0.07, 0.02]} />
+            <StoreSurface color="#111114" shine={0.4} />
+          </mesh>
+          <mesh position={[0, 0, 0.012]}>
+            <planeGeometry args={[width, height]} />
+            <StoreSurface map={map} glow={0.62} shine={0.15} />
+          </mesh>
+        </group>
+      )}
+    </group>
+  )
+}
+
+// a gold label on the shelf edge under a movie that has a poster up
+function StarTag({ placement }: { placement: Placement }) {
+  const [x, z] = runPoint(placement.run, placement.u)
+  const out = SHELF_FRONT + 0.015
+  const { rotation } = placement.run
+  return (
+    <mesh
+      position={[x + Math.sin(rotation) * out, placement.y - CASE.height / 2 - 0.018, z + Math.cos(rotation) * out]}
+      rotation={[0, rotation, 0]}
+    >
+      <planeGeometry args={[0.2, 0.034]} />
+      <meshBasicMaterial color="#ffc22e" />
+    </mesh>
+  )
+}
+
+export default function Features({ movies, layout }: { movies: Movie[]; layout: StoreLayout }) {
+  return (
+    <>
+      {layout.posters.map((spot) => (
+        <Showcase key={`${spot.kind}-${spot.movieIndex}`} movie={movies[spot.movieIndex]} spot={spot} />
+      ))}
+      {layout.placements.filter((p) => p.featured).map((placement) => (
+        <StarTag key={placement.movieIndex} placement={placement} />
+      ))}
+    </>
+  )
+}

@@ -1,143 +1,170 @@
-import { useEffect, useMemo } from 'react'
-import * as THREE from 'three'
+import { useMemo } from 'react'
+import type { Category } from '../lib/movies'
 import {
-  CABINET_BACK_X, CABINET_FRONT_X, CASE, CEILING_HEIGHT, COLUMN_SPACING, ROW_HEIGHTS,
+  CASE_X, CEILING_HEIGHT, COLUMN_SPACING, OUTER_X, SHELF_FRONT, type StoreLayout,
 } from './dimensions'
-import { createCarpetTexture, createCeilingTexture, createWoodTexture } from './textures'
+import Culled from './Culled'
+import Gondola from './Gondola'
+import { StoreSurface } from './lighting'
+import { createCeilingTexture, createExitTexture, createFloorTexture, createSignTexture } from './textures'
+import { useDrawnTexture, useSharedTexture } from './useTexture'
 
-const ROOM_HALF_WIDTH = CABINET_BACK_X + 0.02
-const BOARD = 0.04
-// a shelf board's top surface is where the bottom of its row of cases rests
-const boardTop = (rowHeight: number) => rowHeight - CASE.height / 2
-const CUPBOARD_HEIGHT = boardTop(ROW_HEIGHTS[0])
-const CABINET_TOP = ROW_HEIGHTS[ROW_HEIGHTS.length - 1] + CASE.height / 2 + 0.1
-const COLUMNS_PER_BAY = 6
-const LIGHT_SPACING = 2.4
+type Rect = { x: number; z: number; width: number; depth: number }
 
-function useRepeated(create: () => THREE.Texture, x: number, y: number) {
-  const texture = useMemo(() => {
-    const map = create()
-    map.repeat.set(x, y)
-    return map
-  }, [create, x, y])
-  useEffect(() => () => texture.dispose(), [texture])
-  return texture
+function FloorAndCeiling({ x, z, width, depth }: Rect) {
+  const floor = useDrawnTexture(createFloorTexture, width / 1.2, depth / 1.2)
+  const ceiling = useDrawnTexture(createCeilingTexture, width / 0.6, depth / 0.6)
+  return (
+    <>
+      <mesh position={[x, 0, z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[width, depth]} />
+        <StoreSurface map={floor} />
+      </mesh>
+      <mesh position={[x, CEILING_HEIGHT, z]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[width, depth]} />
+        {/* a faint glow keeps the tiles visible between the lights */}
+        <StoreSurface map={ceiling} glow={0.035} />
+      </mesh>
+    </>
+  )
 }
 
-function Cabinet({ side, shelfLength }: { side: 1 | -1; shelfLength: number }) {
-  const length = shelfLength + 0.1
-  const depth = CABINET_BACK_X - CABINET_FRONT_X
-  const centerX = side * (CABINET_FRONT_X + depth / 2)
-  const wood = useRepeated(createWoodTexture, length / 1.6, 1)
-  const trim = useRepeated(createWoodTexture, 1, 1)
+function Wall({ position, rotation, width }: { position: [number, number]; rotation: number; width: number }) {
+  return (
+    <mesh position={[position[0], CEILING_HEIGHT / 2, position[1]]} rotation={[0, rotation, 0]}>
+      <planeGeometry args={[width, CEILING_HEIGHT]} />
+      <StoreSurface color="#3a362e" />
+    </mesh>
+  )
+}
 
-  const bays = Math.ceil(shelfLength / (COLUMNS_PER_BAY * COLUMN_SPACING))
-  // upright posts sit in the gaps between cases, and at both ends
-  const posts = Array.from({ length: bays + 1 }, (_, i) =>
-    shelfLength / 2 - Math.min(i * COLUMNS_PER_BAY * COLUMN_SPACING, shelfLength))
+type Arrow = 'left' | 'right' | null
+
+// a board hanging on two rods, readable from both sides
+function HangingSign({ position, rotation = 0, category, width = 0.92, frontArrow = null, backArrow = null }: {
+  position: [number, number]
+  rotation?: number
+  category: Category
+  width?: number
+  frontArrow?: Arrow
+  backArrow?: Arrow
+}) {
+  const front = useSharedTexture(`sign-${category}-${frontArrow}`, () => createSignTexture(category, frontArrow))
+  const back = useSharedTexture(`sign-${category}-${backArrow}`, () => createSignTexture(category, backArrow))
+  const height = width * 0.28
+  const y = 2.64
 
   return (
-    <group>
-      {/* back panel */}
-      <mesh position={[side * (CABINET_BACK_X - 0.02), CABINET_TOP / 2, 0]}>
-        <boxGeometry args={[0.04, CABINET_TOP, length]} />
-        <meshStandardMaterial map={wood} color="#a88b78" />
+    <group position={[position[0], y, position[1]]} rotation={[0, rotation, 0]}>
+      <mesh>
+        <boxGeometry args={[width + 0.015, height + 0.015, 0.016]} />
+        <StoreSurface color="#0c0c0e" />
       </mesh>
-
-      {/* closed cupboard under the lowest shelf */}
-      <mesh position={[centerX, (CUPBOARD_HEIGHT - BOARD) / 2, 0]}>
-        <boxGeometry args={[depth, CUPBOARD_HEIGHT - BOARD, length]} />
-        <meshStandardMaterial map={wood} color="#c9b2a0" />
-      </mesh>
-
-      {/* shelf boards, and the cabinet's top */}
-      {[...ROW_HEIGHTS.map(boardTop), CABINET_TOP].map((top) => (
-        <mesh key={top} position={[centerX - side * 0.015, top - BOARD / 2, 0]}>
-          <boxGeometry args={[depth + 0.03, BOARD, length]} />
-          <meshStandardMaterial map={wood} />
+      {[front, back].map((map, i) => (
+        <mesh key={i} position={[0, 0, i === 0 ? 0.01 : -0.01]} rotation={[0, i * Math.PI, 0]}>
+          <planeGeometry args={[width, height]} />
+          <StoreSurface map={map} glow={0.55} />
         </mesh>
       ))}
-
-      {posts.map((z) => (
-        <mesh key={z} position={[centerX - side * 0.01, CABINET_TOP / 2, z]}>
-          <boxGeometry args={[depth + 0.02, CABINET_TOP, 0.045]} />
-          <meshStandardMaterial map={trim} color="#d8c4b4" />
+      {[-width * 0.4, width * 0.4].map((x) => (
+        <mesh key={x} position={[x, (CEILING_HEIGHT - y + height / 2) / 2, 0]}>
+          <cylinderGeometry args={[0.004, 0.004, CEILING_HEIGHT - y - height / 2]} />
+          <StoreSurface color="#8d9196" shine={0.5} />
         </mesh>
       ))}
     </group>
   )
 }
 
-function CeilingLights({ halfLength }: { halfLength: number }) {
-  const count = Math.max(1, Math.floor((halfLength * 2) / LIGHT_SPACING))
-  return Array.from({ length: count }, (_, i) => (
-    <group key={i} position={[0, CEILING_HEIGHT - 0.01, (i - (count - 1) / 2) * LIGHT_SPACING]}>
-      {/* metal frame */}
-      <mesh>
-        <boxGeometry args={[0.72, 0.015, 1.32]} />
-        <meshStandardMaterial color="#9ca0a4" />
-      </mesh>
-      {/* glowing panel with two dividers, like a hospital light */}
-      <mesh position={[0, -0.01, 0]}>
-        <boxGeometry args={[0.64, 0.01, 1.24]} />
-        <meshBasicMaterial color="#fbfdff" toneMapped={false} />
-      </mesh>
-      {[-0.107, 0.107].map((x) => (
-        <mesh key={x} position={[x, -0.017, 0]}>
-          <boxGeometry args={[0.012, 0.004, 1.24]} />
-          <meshBasicMaterial color="#c3c9cf" />
-        </mesh>
-      ))}
-    </group>
-  ))
+// glows through the dark at the far end of an aisle
+function ExitSign({ position, rotation }: { position: [number, number]; rotation: number }) {
+  const map = useSharedTexture('exit', createExitTexture)
+  return (
+    <mesh position={[position[0], 2.72, position[1]]} rotation={[0, rotation, 0]}>
+      <planeGeometry args={[0.42, 0.16]} />
+      <meshBasicMaterial map={map} fog={false} toneMapped={false} color="#9a9a9a" />
+    </mesh>
+  )
 }
 
-export default function Room({ shelfLength, halfLength }: { shelfLength: number; halfLength: number }) {
-  const width = ROOM_HALF_WIDTH * 2
-  const length = halfLength * 2
-  const carpet = useRepeated(createCarpetTexture, width, length)
-  const ceiling = useRepeated(createCeilingTexture, width / 0.6, length / 0.6)
+export default function Room({ layout }: { layout: StoreLayout }) {
+  const { runs, placements, turns, junctions, stretches, mainEnd, half, length } = layout
+  const turnLength = Math.abs(turns[0].endX) - OUTER_X
+  // empty floor between the last shelf and the wall that closes an aisle
+  const gap = mainEnd - half
+
+  // which places on each run hold a movie
+  const occupied = useMemo(() => runs.map((run) => new Set(
+    placements.filter((p) => p.run === run).map((p) => {
+      const along = run.reverse ? run.length - p.u : p.u
+      return `${Math.round(along / COLUMN_SPACING - 0.5)}:${p.row}`
+    }))), [runs, placements])
+
+  const post = OUTER_X - CASE_X + SHELF_FRONT
+  const postAt = (CASE_X - SHELF_FRONT + OUTER_X) / 2
 
   return (
     <group>
-      {/* bright, even light, as from many ceiling panels */}
-      <hemisphereLight args={['#ffffff', '#8d7468', 1.7]} />
-      <directionalLight position={[0.4, 3, 1]} intensity={0.6} />
+      <FloorAndCeiling x={0} z={0} width={OUTER_X * 2} depth={mainEnd * 2} />
+      <Wall position={[0, mainEnd]} rotation={Math.PI} width={OUTER_X * 2} />
+      <Wall position={[0, -mainEnd]} rotation={0} width={OUTER_X * 2} />
+      <ExitSign position={[0, -mainEnd + 0.02]} rotation={0} />
+      {/* short walls beside the main aisle's two ends */}
+      {[-1, 1].map((side) => [-1, 1].map((end) => (
+        <Wall
+          key={`${side}:${end}`}
+          position={[side * OUTER_X, end * (half + gap / 2)]}
+          rotation={(-side * Math.PI) / 2}
+          width={gap}
+        />
+      )))}
 
-      {/* red carpet with a thin gold border along each side */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[width, length]} />
-        <meshStandardMaterial map={carpet} roughness={1} />
-      </mesh>
-      {[-1, 1].map((side) => (
-        <mesh key={side} position={[side * (CABINET_FRONT_X - 0.14), 0.002, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <planeGeometry args={[0.035, length]} />
-          <meshStandardMaterial color="#c9a24a" roughness={0.7} />
-        </mesh>
-      ))}
-
-      <mesh position={[0, CEILING_HEIGHT, 0]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[width, length]} />
-        <meshStandardMaterial map={ceiling} emissive="#ffffff" emissiveMap={ceiling} emissiveIntensity={0.15} />
-      </mesh>
-      <CeilingLights halfLength={halfLength} />
-
-      {/* side and end walls */}
-      {[-1, 1].map((side) => (
-        <group key={side}>
-          <mesh position={[side * ROOM_HALF_WIDTH, CEILING_HEIGHT / 2, 0]} rotation={[0, (-side * Math.PI) / 2, 0]}>
-            <planeGeometry args={[length, CEILING_HEIGHT]} />
-            <meshStandardMaterial color="#e4ded2" />
-          </mesh>
-          <mesh position={[0, CEILING_HEIGHT / 2, side * halfLength]} rotation={[0, side === 1 ? Math.PI : 0, 0]}>
-            <planeGeometry args={[width, CEILING_HEIGHT]} />
-            <meshStandardMaterial color="#e4ded2" />
-          </mesh>
+      {turns.map((turn) => (
+        <group key={turn.category}>
+          <FloorAndCeiling x={turn.side * (OUTER_X + turnLength / 2)} z={turn.z} width={turnLength} depth={OUTER_X * 2} />
+          <Wall position={[turn.endX, turn.z]} rotation={(-turn.side * Math.PI) / 2} width={OUTER_X * 2} />
+          {[-1, 1].map((across) => (
+            <Wall
+              key={across}
+              position={[turn.endX - (turn.side * gap) / 2, turn.z + across * OUTER_X]}
+              rotation={across === 1 ? Math.PI : 0}
+              width={gap}
+            />
+          ))}
+          <ExitSign position={[turn.endX - turn.side * 0.02, turn.z]} rotation={(-turn.side * Math.PI) / 2} />
+          <HangingSign position={[turn.side * 3.6, turn.z]} rotation={(-turn.side * Math.PI) / 2} category={turn.category} />
+          {/* at the junction, pointing the way from whichever side the visitor comes */}
+          <HangingSign
+            position={[turn.side * 0.5, turn.z + 0.5]}
+            category={turn.category}
+            frontArrow={turn.side === -1 ? 'left' : 'right'}
+            backArrow={turn.side === -1 ? 'right' : 'left'}
+          />
         </group>
       ))}
 
-      <Cabinet side={-1} shelfLength={shelfLength} />
-      <Cabinet side={1} shelfLength={shelfLength} />
+      {/* corner posts where the aisles meet */}
+      {junctions.map((z) => [-1, 1].map((x) => [-1, 1].map((end) => (
+        <mesh key={`${z}:${x}:${end}`} position={[x * postAt, CEILING_HEIGHT / 2, z + end * postAt]}>
+          <boxGeometry args={[post, CEILING_HEIGHT, post]} />
+          <StoreSurface color="#77746a" />
+        </mesh>
+      ))))}
+
+      {runs.map((run, i) => (
+        <Culled key={run.key} run={run}>
+          <Gondola run={run} movieSlots={occupied[i]} seed={101 + i * 17} />
+        </Culled>
+      ))}
+
+      {/* section names over the main aisle */}
+      {[stretches[0][0] - 3.4, stretches[1][0] - length / 2].map((z) => (
+        <group key={z}>
+          <HangingSign position={[-0.5, z]} category="comedy" />
+          <HangingSign position={[0.5, z]} category="action" />
+        </group>
+      ))}
+      <HangingSign position={[0, stretches[2][0] - 2.4]} category="thriller" width={1.1} />
     </group>
   )
 }
