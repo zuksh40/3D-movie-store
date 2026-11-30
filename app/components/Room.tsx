@@ -1,39 +1,59 @@
 import { useMemo } from 'react'
 import type { Category } from '../lib/movies'
 import {
-  CASE_X, CEILING_HEIGHT, COLUMN_SPACING, OUTER_X, SHELF_FRONT, type StoreLayout,
+  CASE_X, CEILING_HEIGHT, COLUMN_SPACING, OUTER_X, PITCH, RUN_LENGTH, SHELF_FRONT,
+  crossingPoint, type CrossingInfo, type Direction, type Edge, type StoreLayout, type Wing,
 } from './dimensions'
 import Culled from './Culled'
 import Gondola from './Gondola'
 import { StoreSurface } from './lighting'
-import { createCeilingTexture, createExitTexture, createFloorTexture, createSignTexture } from './textures'
-import { useDrawnTexture, useSharedTexture } from './useTexture'
+import {
+  SECTION_STYLE, createArchTexture, createExitTexture, createSignTexture,
+} from './textures'
+import { THEMES } from './themes'
+import { useSharedTexture } from './useTexture'
 
-type Rect = { x: number; z: number; width: number; depth: number }
+const WIDTH = OUTER_X * 2
 
-function FloorAndCeiling({ x, z, width, depth }: Rect) {
-  const floor = useDrawnTexture(createFloorTexture, width / 1.2, depth / 1.2)
-  const ceiling = useDrawnTexture(createCeilingTexture, width / 0.6, depth / 0.6)
+// floor and ceiling of one piece of the grid; `depth` runs from front to back before turning
+function FloorAndCeiling({ x, z, depth, turned = false, wing }: {
+  x: number
+  z: number
+  depth: number
+  turned?: boolean
+  wing: Wing
+}) {
+  const { floor, ceiling } = THEMES[wing]
+  const size = `${depth.toFixed(2)}`
+  const floorMap = useSharedTexture(`${floor.key}-${size}`, floor.draw, WIDTH / floor.tile, depth / floor.tile)
+  const ceilingMap = useSharedTexture(
+    `${ceiling.key}-${size}`, ceiling.draw, WIDTH / ceiling.tile, depth / ceiling.tile)
+
   return (
-    <>
-      <mesh position={[x, 0, z]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[width, depth]} />
-        <StoreSurface map={floor} />
+    <group position={[x, 0, z]} rotation={[0, turned ? Math.PI / 2 : 0, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[WIDTH, depth]} />
+        <StoreSurface map={floorMap} />
       </mesh>
-      <mesh position={[x, CEILING_HEIGHT, z]} rotation={[Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[width, depth]} />
+      <mesh position={[0, CEILING_HEIGHT, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[WIDTH, depth]} />
         {/* a faint glow keeps the tiles visible between the lights */}
-        <StoreSurface map={ceiling} glow={0.035} />
+        <StoreSurface map={ceilingMap} glow={ceiling.glow} />
       </mesh>
-    </>
+    </group>
   )
 }
 
-function Wall({ position, rotation, width }: { position: [number, number]; rotation: number; width: number }) {
+function Wall({ position, rotation, width, color }: {
+  position: [number, number]
+  rotation: number
+  width: number
+  color: string
+}) {
   return (
     <mesh position={[position[0], CEILING_HEIGHT / 2, position[1]]} rotation={[0, rotation, 0]}>
       <planeGeometry args={[width, CEILING_HEIGHT]} />
-      <StoreSurface color="#3a362e" />
+      <StoreSurface color={color} />
     </mesh>
   )
 }
@@ -76,95 +96,204 @@ function HangingSign({ position, rotation = 0, category, width = 0.92, frontArro
   )
 }
 
-// glows through the dark at the far end of an aisle
-function ExitSign({ position, rotation }: { position: [number, number]; rotation: number }) {
-  const map = useSharedTexture('exit', createExitTexture)
+// a lit frame across the way into a wing
+function Archway({ position, rotation, title, subtitle, color, frame }: {
+  position: [number, number]
+  rotation: number
+  title: string
+  subtitle: string
+  color: string
+  frame: string
+}) {
+  const map = useSharedTexture(`arch-${title}`, () => createArchTexture(title, subtitle, color))
+  const inner = CASE_X - SHELF_FRONT
+
   return (
-    <mesh position={[position[0], 2.72, position[1]]} rotation={[0, rotation, 0]}>
-      <planeGeometry args={[0.42, 0.16]} />
-      <meshBasicMaterial map={map} fog={false} toneMapped={false} color="#9a9a9a" />
-    </mesh>
+    <group position={[position[0], 0, position[1]]} rotation={[0, rotation, 0]}>
+      {[-inner - 0.05, inner + 0.05].map((x) => (
+        <group key={x} position={[x, CEILING_HEIGHT / 2, 0]}>
+          <mesh>
+            <boxGeometry args={[0.12, CEILING_HEIGHT, 0.14]} />
+            <StoreSurface color={frame} shine={0.4} />
+          </mesh>
+          <mesh position={[x > 0 ? -0.062 : 0.062, 0, 0]}>
+            <boxGeometry args={[0.012, CEILING_HEIGHT - 0.1, 0.03]} />
+            <meshBasicMaterial color={color} toneMapped={false} />
+          </mesh>
+        </group>
+      ))}
+      <mesh position={[0, 2.72, 0]}>
+        <boxGeometry args={[inner * 2 + 0.22, 0.5, 0.1]} />
+        <StoreSurface color={frame} />
+      </mesh>
+      {[1, -1].map((face) => (
+        <mesh key={face} position={[0, 2.72, face * 0.056]} rotation={[0, face === 1 ? 0 : Math.PI, 0]}>
+          <planeGeometry args={[inner * 2, 0.46]} />
+          <meshBasicMaterial map={map} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
   )
 }
 
-export default function Room({ layout }: { layout: StoreLayout }) {
-  const { runs, placements, turns, junctions, stretches, mainEnd, half, length } = layout
-  const turnLength = Math.abs(turns[0].endX) - OUTER_X
-  // empty floor between the last shelf and the wall that closes an aisle
-  const gap = mainEnd - half
+// which wall of the crossing's square closes each direction
+const WALLS: Record<Direction, { dx: number; dz: number; rotation: number }> = {
+  north: { dx: 0, dz: -1, rotation: 0 },
+  south: { dx: 0, dz: 1, rotation: Math.PI },
+  west: { dx: -1, dz: 0, rotation: Math.PI / 2 },
+  east: { dx: 1, dz: 0, rotation: -Math.PI / 2 },
+}
+const CORNERS: [number, number, Direction, Direction][] = [
+  [-1, -1, 'west', 'north'], [1, -1, 'east', 'north'], [-1, 1, 'west', 'south'], [1, 1, 'east', 'south'],
+]
 
-  // which places on each run hold a movie
-  const occupied = useMemo(() => runs.map((run) => new Set(
-    placements.filter((p) => p.run === run).map((p) => {
-      const along = run.reverse ? run.length - p.u : p.u
-      return `${Math.round(along / COLUMN_SPACING - 0.5)}:${p.row}`
-    }))), [runs, placements])
+// the way in at the first crossing opens onto the entrance hall, which has no shelving
+const leadsToShelves = (crossing: CrossingInfo, direction: Direction) =>
+  crossing.open[direction] && !(crossing.key === '0,0' && direction === 'south')
 
+function CrossingPiece({ crossing }: { crossing: CrossingInfo }) {
+  const theme = THEMES[crossing.wing]
   const post = OUTER_X - CASE_X + SHELF_FRONT
   const postAt = (CASE_X - SHELF_FRONT + OUTER_X) / 2
 
   return (
-    <group>
-      <FloorAndCeiling x={0} z={0} width={OUTER_X * 2} depth={mainEnd * 2} />
-      <Wall position={[0, mainEnd]} rotation={Math.PI} width={OUTER_X * 2} />
-      <Wall position={[0, -mainEnd]} rotation={0} width={OUTER_X * 2} />
-      <ExitSign position={[0, -mainEnd + 0.02]} rotation={0} />
-      {/* short walls beside the main aisle's two ends */}
-      {[-1, 1].map((side) => [-1, 1].map((end) => (
-        <Wall
-          key={`${side}:${end}`}
-          position={[side * OUTER_X, end * (half + gap / 2)]}
-          rotation={(-side * Math.PI) / 2}
-          width={gap}
-        />
-      )))}
-
-      {turns.map((turn) => (
-        <group key={turn.category}>
-          <FloorAndCeiling x={turn.side * (OUTER_X + turnLength / 2)} z={turn.z} width={turnLength} depth={OUTER_X * 2} />
-          <Wall position={[turn.endX, turn.z]} rotation={(-turn.side * Math.PI) / 2} width={OUTER_X * 2} />
-          {[-1, 1].map((across) => (
-            <Wall
-              key={across}
-              position={[turn.endX - (turn.side * gap) / 2, turn.z + across * OUTER_X]}
-              rotation={across === 1 ? Math.PI : 0}
-              width={gap}
-            />
-          ))}
-          <ExitSign position={[turn.endX - turn.side * 0.02, turn.z]} rotation={(-turn.side * Math.PI) / 2} />
-          <HangingSign position={[turn.side * 3.6, turn.z]} rotation={(-turn.side * Math.PI) / 2} category={turn.category} />
-          {/* at the junction, pointing the way from whichever side the visitor comes */}
-          <HangingSign
-            position={[turn.side * 0.5, turn.z + 0.5]}
-            category={turn.category}
-            frontArrow={turn.side === -1 ? 'left' : 'right'}
-            backArrow={turn.side === -1 ? 'right' : 'left'}
+    <Culled from={crossing.at}>
+      <FloorAndCeiling x={crossing.x} z={crossing.z} depth={WIDTH} wing={crossing.wing} />
+      {(Object.keys(WALLS) as Direction[]).filter((d) => !crossing.open[d]).map((direction) => {
+        const wall = WALLS[direction]
+        return (
+          <Wall
+            key={direction}
+            position={[crossing.x + wall.dx * OUTER_X, crossing.z + wall.dz * OUTER_X]}
+            rotation={wall.rotation}
+            width={WIDTH}
+            color={theme.wall}
           />
-        </group>
-      ))}
-
-      {/* corner posts where the aisles meet */}
-      {junctions.map((z) => [-1, 1].map((x) => [-1, 1].map((end) => (
-        <mesh key={`${z}:${x}:${end}`} position={[x * postAt, CEILING_HEIGHT / 2, z + end * postAt]}>
+        )
+      })}
+      {/* corner posts finish off the shelving wherever an aisle leaves */}
+      {CORNERS.filter(([, , a, b]) => leadsToShelves(crossing, a) || leadsToShelves(crossing, b)).map(([x, z]) => (
+        <mesh key={`${x}:${z}`} position={[crossing.x + x * postAt, CEILING_HEIGHT / 2, crossing.z + z * postAt]}>
           <boxGeometry args={[post, CEILING_HEIGHT, post]} />
-          <StoreSurface color="#77746a" />
+          <StoreSurface color={theme.post} />
         </mesh>
-      ))))}
-
-      {runs.map((run, i) => (
-        <Culled key={run.key} run={run}>
-          <Gondola run={run} movieSlots={occupied[i]} seed={101 + i * 17} />
-        </Culled>
       ))}
+    </Culled>
+  )
+}
 
-      {/* section names over the main aisle */}
-      {[stretches[0][0] - 3.4, stretches[1][0] - length / 2].map((z) => (
-        <group key={z}>
-          <HangingSign position={[-0.5, z]} category="comedy" />
-          <HangingSign position={[0.5, z]} category="action" />
-        </group>
+// floor, shelving and signs of one aisle
+function AislePiece({ edge, layout, occupied }: {
+  edge: Edge
+  layout: StoreLayout
+  occupied: Map<string, Set<string>>
+}) {
+  const [x, z] = crossingPoint(edge.from)
+  const middle: [number, number] = edge.vertical ? [x, z - PITCH / 2] : [x + PITCH / 2, z]
+  const runs = layout.runs.filter((run) => run.edge === edge)
+  const [first, second] = edge.sides
+  // vertical aisles read left to right; horizontal ones show the far side's name first
+  const rotation = edge.vertical ? 0 : Math.PI / 2
+  const names = first === second
+    ? [{ category: first, offset: 0 }]
+    : edge.vertical
+      ? [{ category: first, offset: -0.5 }, { category: second, offset: 0.5 }]
+      : [{ category: first, offset: -0.5 }, { category: second, offset: 0.5 }]
+
+  return (
+    <Culled from={edge.from} to={edge.to}>
+      <FloorAndCeiling x={middle[0]} z={middle[1]} depth={RUN_LENGTH} turned={!edge.vertical} wing={edge.wing} />
+      {runs.map((run) => (
+        <Gondola key={run.key} run={run} movieSlots={occupied.get(run.key)!} seed={101 + layout.runs.indexOf(run) * 17} />
       ))}
-      <HangingSign position={[0, stretches[2][0] - 2.4]} category="thriller" width={1.1} />
+      {names.map(({ category, offset }) => (
+        <HangingSign
+          key={category}
+          position={edge.vertical ? [middle[0] + offset, middle[1] + 1.4] : [middle[0] + 1.4, middle[1] + offset]}
+          rotation={rotation}
+          category={category}
+          width={first === second ? 1.1 : 0.92}
+        />
+      ))}
+    </Culled>
+  )
+}
+
+// where an aisle leaves a crossing, signs point the way to it
+function TurnSigns({ layout }: { layout: StoreLayout }) {
+  // only crossings on the main aisle have turnings to both sides
+  return layout.crossings.filter((c) => c.at[0] === 0 && (c.open.west || c.open.east) && c.at[1] > 0).map((crossing) => {
+    const sideAisle = (side: -1 | 1) => layout.edges.find((e) => !e.vertical && e.wing === 'movies'
+      && e[side === -1 ? 'to' : 'from'][0] === 0 && e.from[1] === crossing.at[1])
+    return (
+      <Culled key={crossing.key} from={crossing.at}>
+        {([-1, 1] as const).map((side) => {
+          const edge = sideAisle(side)
+          return edge && (
+            <HangingSign
+              key={side}
+              position={[crossing.x + side * 0.5, crossing.z + 0.55]}
+              category={edge.sides[0]}
+              frontArrow={side === -1 ? 'left' : 'right'}
+              backArrow={side === -1 ? 'right' : 'left'}
+            />
+          )
+        })}
+      </Culled>
+    )
+  })
+}
+
+export default function Room({ layout }: { layout: StoreLayout }) {
+  const { runs, placements, edges, crossings, entranceEnd } = layout
+  const exit = useSharedTexture('exit', createExitTexture)
+
+  // which places on each run hold a movie
+  const occupied = useMemo(() => new Map(runs.map((run) => [run.key, new Set(
+    placements.filter((p) => p.run === run).map((p) => {
+      const along = run.reverse ? run.length - p.u : p.u
+      return `${Math.round(along / COLUMN_SPACING - 0.5)}:${p.row}`
+    }))])), [runs, placements])
+
+  const hall = entranceEnd - OUTER_X
+  const [, thirdZ] = crossingPoint([0, 3])
+
+  return (
+    <group>
+      {crossings.map((crossing) => <CrossingPiece key={crossing.key} crossing={crossing} />)}
+      {edges.map((edge) => <AislePiece key={edge.key} edge={edge} layout={layout} occupied={occupied} />)}
+      <TurnSigns layout={layout} />
+
+      {/* the entrance hall */}
+      <Culled from={[0, 0]}>
+        <FloorAndCeiling x={0} z={OUTER_X + hall / 2} depth={hall} wing="movies" />
+        <Wall position={[0, entranceEnd]} rotation={Math.PI} width={WIDTH} color={THEMES.movies.wall} />
+        {[-1, 1].map((side) => (
+          <Wall
+            key={side}
+            position={[side * OUTER_X, OUTER_X + hall / 2]}
+            rotation={(-side * Math.PI) / 2}
+            width={hall}
+            color={THEMES.movies.wall}
+          />
+        ))}
+        <mesh position={[0, 2.72, entranceEnd - 0.02]} rotation={[0, Math.PI, 0]}>
+          <planeGeometry args={[0.42, 0.16]} />
+          <meshBasicMaterial map={exit} toneMapped={false} color="#9a9a9a" />
+        </mesh>
+      </Culled>
+
+      {/* into the series wing, from either end */}
+      <Culled from={[0, 0]}>
+        <Archway position={[OUTER_X + 0.1, 0]} rotation={-Math.PI / 2} title="TV SERIES" subtitle="LATE NIGHT LOUNGE" color="#c58bff" frame="#1d1636" />
+      </Culled>
+      <Culled from={[1, 1]}>
+        <Archway position={[PITCH + OUTER_X + 0.1, -PITCH]} rotation={-Math.PI / 2} title="TV SERIES" subtitle="LATE NIGHT LOUNGE" color="#c58bff" frame="#1d1636" />
+      </Culled>
+      {/* into the winners' gallery */}
+      <Culled from={[0, 3]}>
+        <Archway position={[0, thirdZ - OUTER_X - 0.1]} rotation={0} title="ACADEMY AWARDS" subtitle={`${SECTION_STYLE.oscar.label} GALLERY`} color="#ffd36b" frame="#17110a" />
+      </Culled>
     </group>
   )
 }

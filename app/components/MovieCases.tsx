@@ -6,7 +6,7 @@ import { TILE_SCALE, type Atlas } from './atlas'
 import { CASE, type Placement, type ShelfRun } from './dimensions'
 import { createStoreMaterial } from './lighting'
 import { loadImage } from './posters'
-import { isRunNear } from './Culled'
+import { canSee } from './Culled'
 import { SECTION_STYLE } from './textures'
 
 export const MOVIE_GROUP = 'movie-covers'
@@ -17,9 +17,12 @@ const FEATURED_LEAN = -0.21
 const SPARE_COPIES = 3
 // width of the coloured plastic showing around the printed cover
 const EDGE = 0.007
-// only the few covers right in front of the visitor need a sharper picture
-const SHARP_COUNT = 8
-const SHARP_DISTANCE = 1.7
+// the sheets hold small posters, so the covers around the visitor get sharper ones
+const SHARP_COUNT = 14
+const SHARP_DISTANCE = 2.5
+// closer than this, a bigger picture still is worth it
+const CLOSE_DISTANCE = 1.1
+const NEW_PICTURES_PER_PASS = 2
 const FRAMES_BETWEEN_PASSES = 6
 
 // where each case of one movie stands: usually one, or a leaning one with copies behind it
@@ -155,15 +158,23 @@ function createSharpCovers(movies: Movie[]) {
       const wanted = new Set(nearest.map(({ front }) => front.movieIndex))
       slots.filter((slot) => slot.movieIndex >= 0 && !wanted.has(slot.movieIndex)).forEach(clear)
 
-      // one new picture per pass, so no single frame has much to upload
-      const missing = nearest.find(({ front }) => !slots.some((slot) => slot.movieIndex === front.movieIndex))
-      const slot = slots.find((candidate) => candidate.movieIndex < 0)
-      if (!missing || !slot) return
+      // only a couple of new pictures per pass, so no single frame has much to upload
+      let started = 0
+      for (const { front, distance } of nearest) {
+        if (started === NEW_PICTURES_PER_PASS) break
+        if (slots.some((slot) => slot.movieIndex === front.movieIndex)) continue
+        const slot = slots.find((candidate) => candidate.movieIndex < 0)
+        if (!slot) break
+        started++
+        start(slot, front, distance)
+      }
 
-      const { movieIndex, matrix } = missing.front
+      function start(slot: (typeof slots)[number], front: (typeof fronts)[number], distance: number) {
+      const { movieIndex, matrix } = front
       const request = ++slot.request
       slot.movieIndex = movieIndex
-      loadImage(movies[movieIndex].posterUrl!, (image) => {
+      const url = movies[movieIndex].posterUrl!
+      loadImage(distance < CLOSE_DISTANCE ? url : url.replace('/w342/', '/w185/'), (image) => {
         // the slot may have moved on while this was downloading
         if (slot.request !== request) return
         const texture = new THREE.Texture(image)
@@ -176,6 +187,7 @@ function createSharpCovers(movies: Movie[]) {
         slot.mesh.matrixWorldNeedsUpdate = true
         slot.mesh.visible = true
       })
+      }
     },
     dispose() {
       slots.forEach((slot) => {
@@ -230,5 +242,5 @@ export default function MovieCases({ movies, placements, atlas }: {
 }
 
 function showNearbyRuns(groups: ReturnType<typeof createCases>['groups'], viewer: THREE.Vector3) {
-  for (const { run, group } of groups) group.visible = isRunNear(run, viewer)
+  for (const { run, group } of groups) group.visible = canSee(run.edge.from, run.edge.to, viewer)
 }

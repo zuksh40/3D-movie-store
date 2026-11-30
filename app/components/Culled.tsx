@@ -1,26 +1,44 @@
 import { useFrame } from '@react-three/fiber'
 import { useRef } from 'react'
 import type * as THREE from 'three'
-import { FOG, runPoint, type ShelfRun } from './dimensions'
+import { FOG, PITCH, crossingPoint, type Crossing } from './dimensions'
 
-// whether any part of a run of shelving is close enough to be seen through the dark
-export function isRunNear(run: ShelfRun, viewer: THREE.Vector3) {
-  const [ax, az] = runPoint(run, 0)
-  const [bx, bz] = runPoint(run, run.length)
+// how far from an aisle's middle line the visitor still counts as being on it
+const ON_LINE = 2.4
+
+// Whether the stretch from one crossing to another can be seen. Aisles are straight and walled by
+// shelving, so only those on the visitor's own line, or opening off it, are ever in view; the
+// aisles running alongside are hidden even when they are close. Those lost in the dark are skipped too.
+export function canSee(from: Crossing, to: Crossing, viewer: THREE.Vector3) {
+  const [ax, az] = crossingPoint(from)
+  const [bx, bz] = crossingPoint(to)
+  // the closest point of the stretch to the viewer
   const dx = bx - ax
   const dz = bz - az
-  // the closest point on the run to the viewer
-  const t = Math.min(1, Math.max(0, ((viewer.x - ax) * dx + (viewer.z - az) * dz) / (dx * dx + dz * dz)))
-  return Math.hypot(viewer.x - ax - dx * t, viewer.z - az - dz * t) < FOG.far + 0.5
+  const length = dx * dx + dz * dz
+  const t = length ? Math.min(1, Math.max(0, ((viewer.x - ax) * dx + (viewer.z - az) * dz) / length)) : 0
+  if (Math.hypot(viewer.x - ax - dx * t, viewer.z - az - dz * t) >= FOG.far + 0.5) return false
+
+  const column = Math.round(viewer.x / PITCH)
+  const row = Math.round(-viewer.z / PITCH)
+  const onColumn = Math.abs(viewer.x - column * PITCH) < ON_LINE
+  const onRow = Math.abs(viewer.z + row * PITCH) < ON_LINE
+  // away from every line, as in the winner's room, distance alone decides
+  if (!onColumn && !onRow) return true
+  return (onColumn && (from[0] === column || to[0] === column)) || (onRow && (from[1] === row || to[1] === row))
 }
 
-// skips drawing a run's furniture while it is lost in the dark
-export default function Culled({ run, children }: { run: ShelfRun; children: React.ReactNode }) {
+// skips drawing the furniture of an aisle or crossing while it is out of view
+export default function Culled({ from, to = from, children }: {
+  from: Crossing
+  to?: Crossing
+  children: React.ReactNode
+}) {
   const ref = useRef<THREE.Group>(null)
   const frame = useRef(0)
 
   useFrame(({ camera }) => {
-    if (frame.current++ % 6 === 0) ref.current!.visible = isRunNear(run, camera.position)
+    if (frame.current++ % 5 === 0) ref.current!.visible = canSee(from, to, camera.position)
   })
 
   return <group ref={ref}>{children}</group>

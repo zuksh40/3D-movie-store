@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Category } from '../lib/movies'
-import { CABINET_TOP, LOW_BOARDS, ROW_HEIGHTS, CASE } from './dimensions'
+import { CABINET_TOP, CASE, shelvesOf } from './dimensions'
 
 // Surface textures drawn in code, so the project needs no image files
 
@@ -81,7 +81,8 @@ export function createPegboardTexture() {
         ctx.fill()
       }
     }
-    const boards = [...LOW_BOARDS, ...ROW_HEIGHTS.map((y) => y - CASE.height / 2), CABINET_TOP]
+    const shelves = shelvesOf('movies')
+    const boards = [...shelves.low, ...shelves.rows.map((y) => y - CASE.height / 2), CABINET_TOP]
     for (const board of boards) {
       const top = height - (board - 0.035) * pixels
       const shade = ctx.createLinearGradient(0, top, 0, top + 0.2 * pixels)
@@ -118,6 +119,8 @@ export const SECTION_STYLE: Record<Category, {
   header: string
   text: string[]
   outline: string
+  // series signs glow like neon tubes
+  neon?: boolean
 }> = {
   action: {
     label: 'ACTION', plastic: '#a50f16', board: '#0b0b0d', header: '#c4561a',
@@ -147,6 +150,66 @@ export const SECTION_STYLE: Record<Category, {
     label: 'THRILLER', plastic: '#3a5660', board: '#e6e4da', header: '#1b3038',
     text: ['#22363d', '#05090a'], outline: '#ffffff',
   },
+  drama: {
+    label: 'DRAMA', plastic: '#5b3a86', board: '#efe6d4', header: '#3c2a58',
+    text: ['#4b2c73', '#241240'], outline: '#ffffff',
+  },
+  crime: {
+    label: 'CRIME', plastic: '#2b2b30', board: '#e8c21a', header: '#17171a',
+    text: ['#17171a', '#000000'], outline: '#fff4b0',
+  },
+  fantasy: {
+    label: 'FANTASY', plastic: '#2f6f5e', board: '#102b25', header: '#1b4a3e',
+    text: ['#fff0b8', '#e2b640'], outline: '#08201a',
+  },
+  adventure: {
+    label: 'ADVENTURE', plastic: '#8a5a1c', board: '#f0d59a', header: '#6e4214',
+    text: ['#7a3d08', '#3f1c00'], outline: '#fff2d0',
+  },
+  mystery: {
+    label: 'MYSTERY', plastic: '#26385e', board: '#0a1020', header: '#152344',
+    text: ['#dbe6ff', '#7f9be0'], outline: '#050914',
+  },
+  family: {
+    label: 'FAMILY', plastic: '#d4641f', board: '#fff3d6', header: '#e8872e',
+    text: ['#ff7a1a', '#d43d00'], outline: '#ffffff',
+  },
+  tv_drama: {
+    label: 'DRAMA SERIES', plastic: '#4a2f7a', board: '#140d2b', header: '#1d1440',
+    text: ['#f3e2ff', '#c58bff'], outline: '#8b3dff', neon: true,
+  },
+  tv_comedy: {
+    label: 'COMEDY SERIES', plastic: '#a8397c', board: '#1d0a1c', header: '#2c1030',
+    text: ['#ffe3f4', '#ff6ec7'], outline: '#ff2fa8', neon: true,
+  },
+  tv_crime: {
+    label: 'CRIME SERIES', plastic: '#7a2238', board: '#1c070c', header: '#2a0d18',
+    text: ['#ffd9de', '#ff5470'], outline: '#ff1f4b', neon: true,
+  },
+  tv_scifi: {
+    label: 'SCI-FI SERIES', plastic: '#12607a', board: '#041821', header: '#082a3a',
+    text: ['#dbfbff', '#3ee8ff'], outline: '#00c2ff', neon: true,
+  },
+  tv_animation: {
+    label: 'ANIMATED SERIES', plastic: '#2c7a3f', board: '#07190d', header: '#0e2c18',
+    text: ['#e6ffe0', '#7dff6b'], outline: '#2ee83a', neon: true,
+  },
+  tv_action: {
+    label: 'ACTION SERIES', plastic: '#a34a14', board: '#1f0d03', header: '#331807',
+    text: ['#fff0d6', '#ffa23a'], outline: '#ff7300', neon: true,
+  },
+  tv_documentary: {
+    label: 'DOCUMENTARIES', plastic: '#2f5f73', board: '#07131a', header: '#0f2430',
+    text: ['#eafaff', '#9ad8ec'], outline: '#3aa9cf', neon: true,
+  },
+  tv_mystery: {
+    label: 'MYSTERY SERIES', plastic: '#34347a', board: '#0a0a22', header: '#14143a',
+    text: ['#e4e4ff', '#9a9aff'], outline: '#5a5aff', neon: true,
+  },
+  oscar: {
+    label: 'ACADEMY AWARDS', plastic: '#a8842f', board: '#120c05', header: '#1a1208',
+    text: ['#fff3c4', '#f0c24a', '#a9791b'], outline: '#241803',
+  },
 }
 
 function drawLabel(
@@ -159,9 +222,22 @@ function drawLabel(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'
-  ctx.strokeStyle = style.outline
-  ctx.lineWidth = size / 11
-  ctx.strokeText(text, x, y, maxWidth)
+  if (style.neon) {
+    // a thin bright letter inside a wide soft glow
+    ctx.font = `700 ${size * 0.82}px 'Trebuchet MS', sans-serif`
+    ctx.save()
+    ctx.shadowColor = style.outline
+    ctx.shadowBlur = size / 3
+    ctx.strokeStyle = style.outline
+    ctx.lineWidth = size / 16
+    ctx.strokeText(text, x, y, maxWidth)
+    ctx.strokeText(text, x, y, maxWidth)
+    ctx.restore()
+  } else {
+    ctx.strokeStyle = style.outline
+    ctx.lineWidth = size / 11
+    ctx.strokeText(text, x, y, maxWidth)
+  }
   ctx.fillStyle = fill
   ctx.fillText(text, x, y, maxWidth)
 }
@@ -211,4 +287,141 @@ export function createExitTexture() {
     ctx.textBaseline = 'middle'
     ctx.fillText('EXIT', 128, 52)
   })
+}
+
+// brown wood with the grain running along it
+export function createWoodTexture() {
+  return createTexture(512, 512, (ctx) => {
+    const random = createRandom(7)
+    ctx.fillStyle = '#e9d3b4'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let i = 0; i < 230; i++) {
+      const y = random() * 512
+      const wave = random() * 2.5
+      ctx.strokeStyle = random() > 0.35
+        ? `rgba(110, 66, 28, ${0.12 + random() * 0.25})`
+        : `rgba(255, 238, 210, ${0.15 + random() * 0.25})`
+      ctx.lineWidth = 0.5 + random() * 2.5
+      ctx.beginPath()
+      // whole sine periods, so the left and right edges meet
+      for (let x = 0; x <= 512; x += 16) ctx.lineTo(x, y + Math.sin((x / 512) * Math.PI * 4 + i) * wave)
+      ctx.stroke()
+    }
+  })
+}
+
+// deep blue panels with upright slats behind the series shelves
+export function createLoungeBackTexture() {
+  return createTexture(512, 1024, (ctx) => {
+    ctx.fillStyle = '#18204a'
+    ctx.fillRect(0, 0, 512, 1024)
+    for (let x = 0; x < 512; x += 64) {
+      const slat = ctx.createLinearGradient(x, 0, x + 64, 0)
+      slat.addColorStop(0, '#0d1230')
+      slat.addColorStop(0.5, '#2b3670')
+      slat.addColorStop(1, '#0d1230')
+      ctx.fillStyle = slat
+      ctx.fillRect(x + 6, 0, 52, 1024)
+    }
+  })
+}
+
+// navy lounge carpet with a pattern of linked diamonds
+export function createLoungeFloorTexture() {
+  return createTexture(512, 512, (ctx) => {
+    const random = createRandom(23)
+    ctx.fillStyle = '#111634'
+    ctx.fillRect(0, 0, 512, 512)
+    ctx.lineWidth = 5
+    for (let x = 0; x <= 512; x += 128) {
+      for (let y = 0; y <= 512; y += 128) {
+        ctx.strokeStyle = 'rgba(140, 100, 255, 0.5)'
+        ctx.beginPath()
+        ctx.moveTo(x, y - 58)
+        ctx.lineTo(x + 58, y)
+        ctx.lineTo(x, y + 58)
+        ctx.lineTo(x - 58, y)
+        ctx.closePath()
+        ctx.stroke()
+        ctx.fillStyle = 'rgba(255, 150, 80, 0.55)'
+        ctx.fillRect(x + 58, y + 58, 10, 10)
+      }
+    }
+    for (let i = 0; i < 6000; i++) {
+      ctx.fillStyle = random() > 0.5 ? 'rgba(120, 130, 220, 0.22)' : 'rgba(0, 0, 10, 0.4)'
+      ctx.fillRect(random() * 512, random() * 512, 2, 2)
+    }
+  })
+}
+
+// dark ceiling with wooden slats
+export function createLoungeCeilingTexture() {
+  return createTexture(256, 256, (ctx) => {
+    ctx.fillStyle = '#121018'
+    ctx.fillRect(0, 0, 256, 256)
+    for (let x = 8; x < 256; x += 42) {
+      ctx.fillStyle = '#6e4a30'
+      ctx.fillRect(x, 0, 22, 256)
+      ctx.fillStyle = '#8d6342'
+      ctx.fillRect(x, 0, 5, 256)
+    }
+  })
+}
+
+export function createRedCarpetTexture() {
+  return createTexture(512, 512, (ctx) => {
+    const random = createRandom(31)
+    ctx.fillStyle = '#7e0b14'
+    ctx.fillRect(0, 0, 512, 512)
+    for (let i = 0; i < 15000; i++) {
+      ctx.fillStyle = random() > 0.5 ? 'rgba(215, 40, 52, 0.35)' : 'rgba(45, 0, 5, 0.35)'
+      ctx.fillRect(random() * 512, random() * 512, 2.4, 2.4)
+    }
+  })
+}
+
+// folds of burgundy velvet
+export function createVelvetTexture() {
+  return createTexture(512, 512, (ctx) => {
+    for (let x = 0; x < 512; x += 64) {
+      const fold = ctx.createLinearGradient(x, 0, x + 64, 0)
+      fold.addColorStop(0, '#1c0307')
+      fold.addColorStop(0.45, '#6d101f')
+      fold.addColorStop(1, '#1c0307')
+      ctx.fillStyle = fold
+      ctx.fillRect(x, 0, 64, 512)
+    }
+  })
+}
+
+// black coffered ceiling with gold ribs
+export function createWinnersCeilingTexture() {
+  return createTexture(256, 256, (ctx) => {
+    ctx.fillStyle = '#0e0b08'
+    ctx.fillRect(0, 0, 256, 256)
+    ctx.strokeStyle = '#8a6a22'
+    ctx.lineWidth = 10
+    ctx.strokeRect(0, 0, 256, 256)
+    ctx.strokeStyle = '#3d2f10'
+    ctx.lineWidth = 6
+    ctx.strokeRect(30, 30, 196, 196)
+  })
+}
+
+// the lettering over the way into a wing
+export function createArchTexture(title: string, subtitle: string, color: string) {
+  const texture = createTexture(1024, 220, (ctx) => {
+    ctx.fillStyle = '#0a0809'
+    ctx.fillRect(0, 0, 1024, 220)
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.shadowColor = color
+    ctx.shadowBlur = 26
+    ctx.fillStyle = color
+    ctx.font = "700 108px Georgia, 'Times New Roman', serif"
+    ctx.fillText(title, 512, 88, 980)
+    ctx.font = "600 40px 'Trebuchet MS', sans-serif"
+    ctx.fillText(subtitle, 512, 176, 980)
+  })
+  return texture
 }

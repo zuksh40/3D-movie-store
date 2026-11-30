@@ -1,9 +1,7 @@
-import { useFrame } from '@react-three/fiber'
-import { useRef } from 'react'
-import * as THREE from 'three'
 import type { Movie } from '../lib/movies'
+import Culled from './Culled'
 import {
-  CASE, FOG, SHELF_FRONT, runPoint, type Placement, type PosterSpot, type StoreLayout,
+  CASE, PITCH, SHELF_FRONT, runPoint, type Crossing, type Placement, type PosterSpot, type StoreLayout,
 } from './dimensions'
 import { StoreSurface } from './lighting'
 import { createShowcaseTexture } from './posters'
@@ -14,20 +12,13 @@ const WALL_WIDTH = 0.82
 const STANDEE_WIDTH = 0.52
 
 function Showcase({ movie, spot }: { movie: Movie; spot: PosterSpot }) {
-  const ref = useRef<THREE.Group>(null)
   const map = useDrawnTexture(() => createShowcaseTexture(movie, spot.movieIndex), 1, 1, movie.id)
   const standing = spot.kind === 'standee'
   const width = standing ? STANDEE_WIDTH : WALL_WIDTH
   const height = width * ASPECT
 
-  useFrame(({ camera }) => {
-    // skipped while lost in the dark
-    ref.current!.visible =
-      Math.hypot(camera.position.x - spot.position[0], camera.position.z - spot.position[1]) < FOG.far
-  })
-
   return (
-    <group ref={ref} position={[spot.position[0], 0, spot.position[1]]} rotation={[0, spot.rotation, 0]}>
+    <group position={[spot.position[0], 0, spot.position[1]]} rotation={[0, spot.rotation, 0]}>
       {standing ? (
         <>
           {/* the wooden foot */}
@@ -89,14 +80,21 @@ function StarTag({ placement }: { placement: Placement }) {
   )
 }
 
+// the crossing a poster stands at
+const crossingOf = ([x, z]: [number, number]): Crossing => [Math.round(x / PITCH), Math.max(0, Math.round(-z / PITCH))]
+
 export default function Features({ movies, layout }: { movies: Movie[]; layout: StoreLayout }) {
   return (
     <>
       {layout.posters.map((spot) => (
-        <Showcase key={`${spot.kind}-${spot.movieIndex}`} movie={movies[spot.movieIndex]} spot={spot} />
+        <Culled key={`${spot.kind}-${spot.movieIndex}`} from={crossingOf(spot.position)}>
+          <Showcase movie={movies[spot.movieIndex]} spot={spot} />
+        </Culled>
       ))}
       {layout.placements.filter((p) => p.featured).map((placement) => (
-        <StarTag key={placement.movieIndex} placement={placement} />
+        <Culled key={placement.movieIndex} from={placement.run.edge.from} to={placement.run.edge.to}>
+          <StarTag placement={placement} />
+        </Culled>
       ))}
     </>
   )

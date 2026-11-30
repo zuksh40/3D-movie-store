@@ -1,9 +1,31 @@
-export type Category = 'action' | 'comedy' | 'romance' | 'horror' | 'animation' | 'scifi' | 'thriller'
+export type MovieCategory =
+  | 'action' | 'comedy' | 'thriller' | 'romance' | 'horror' | 'animation' | 'scifi'
+  | 'drama' | 'crime' | 'fantasy' | 'adventure' | 'mystery' | 'family'
 
-// each section of the store holds this many movies
+export type SeriesCategory =
+  | 'tv_drama' | 'tv_comedy' | 'tv_crime' | 'tv_scifi'
+  | 'tv_animation' | 'tv_action' | 'tv_documentary' | 'tv_mystery'
+
+// 'oscar' is the aisle of Academy Award winners
+export type Category = MovieCategory | SeriesCategory | 'oscar'
+
+// how many titles each aisle of movies, and each aisle of series, holds
 export const MOVIES_PER_CATEGORY = 120
+export const SERIES_PER_CATEGORY = 60
+// the winners' aisle has a fourth row, so it holds more
+export const WINNERS_CAPACITY = 160
+
+export type Award = {
+  // for example "Best Actor"
+  label: string
+  // who received it; for songs, the song and its writers
+  winner: string
+  // the year of the ceremony
+  year: number
+}
 
 export type Movie = {
+  // TMDB's number; series start with "tv-"
   id: string
   category: Category
   title: string
@@ -13,13 +35,20 @@ export type Movie = {
   rating: number | null
   // null means the store draws its own cover
   posterUrl: string | null
+  // Academy Awards won, only for the titles in the winners' aisle
+  awards?: Award[]
 }
+
+export const isSeries = (movie: Movie) => movie.id.startsWith('tv-') || movie.category.startsWith('tv_')
 
 // extra facts for the inspect view, fetched only when a case is picked up
 export type MovieDetails = {
   tagline: string
   runtime: number | null
+  // series only
+  seasons: number | null
   genres: string[]
+  // for series, the people who created it
   directors: string[]
   cast: string[]
   // still photos for the back of the case
@@ -27,40 +56,22 @@ export type MovieDetails = {
 }
 
 export const emptyDetails: MovieDetails = {
-  tagline: '', runtime: null, genres: [], directors: [], cast: [], photos: [],
+  tagline: '', runtime: null, seasons: null, genres: [], directors: [], cast: [], photos: [],
+}
+
+// the latest Best Picture, shown in the room at the end of the winners' aisle
+export type Winner = {
+  title: string
+  tagline: string
+  year: string
+  awards: Award[]
+  posterUrl: string | null
+  // wide scenes from the film, for the walls
+  scenes: string[]
+  lead: { name: string; character: string; photoUrl: string | null } | null
 }
 
 export type MovieCatalog = {
   source: 'placeholder' | 'tmdb'
   movies: Movie[]
-}
-
-// Made-up titles, used when there is no TMDB token or TMDB can't be reached
-const placeholderWords: Record<Category, [string, string]> = {
-  action: ['Iron Laser Crimson Turbo Steel Rogue Savage Atomic Midnight Final', 'Strike Pursuit Protocol Vengeance Impact Frontier Hunter Outlaw Assault Legacy Squad Fury'],
-  comedy: ['Awkward Double Lucky Totally Accidental Runaway Neighborly Weekend Office Family', 'Trouble Vacation Roommates Wedding Mix-Up Reunion Plan Party Bosses Diet Holiday Scheme'],
-  romance: ['Paper Summer Velvet Autumn Silver Quiet Golden Second Endless Moonlit', 'Letters Promise Kiss Harbor Waltz Chance Garden Vows Embrace Serenade Memory Season'],
-  horror: ['Hollow Silent Rotten Midnight Whispering Buried Pale Forgotten Crooked Hungry', 'House Cellar Doll Woods Grave Mirror Attic Shadow Ritual Lake Nursery Scream'],
-  animation: ['Little Brave Sparkly Curious Tiny Magic Bouncy Happy Wandering Sleepy', 'Dragon Robot Panda Rocket Kingdom Penguin Wizard Island Fox Whale Cloud Garden'],
-  scifi: ['Orbital Quantum Neon Lunar Synthetic Stellar Chrome Distant Parallel Zero', 'Signal Colony Horizon Paradox Station Genesis Drift Machine Eclipse Voyager Matrix Dawn'],
-  thriller: ['Last Cold Hidden Broken Double Blind Deep Second Perfect False', 'Witness Alibi Motive Deception Verdict Secret Suspect Confession Trap Silence Identity Evidence'],
-}
-
-export const placeholderCatalog: MovieCatalog = {
-  source: 'placeholder',
-  movies: (Object.keys(placeholderWords) as Category[]).flatMap((category) => {
-    const [first, second] = placeholderWords[category].map((words) => words.split(' '))
-    // every pairing once, so no title repeats
-    return second.flatMap((noun) => first.map((adjective) => `${adjective} ${noun}`))
-      .slice(0, MOVIES_PER_CATEGORY)
-      .map((title, i) => ({
-        id: `placeholder-${category}-${i}`,
-        category,
-        title,
-        year: String(1984 + ((i * 7) % 19)),
-        overview: 'A made-up title that fills the shelf until you add a TMDB token.',
-        rating: null,
-        posterUrl: null,
-      }))
-  }),
 }

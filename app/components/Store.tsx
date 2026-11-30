@@ -3,7 +3,8 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { PerformanceMonitor, PointerLockControls } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { placeholderCatalog, type Movie, type MovieCatalog } from '../lib/movies'
+import type { Movie, MovieCatalog } from '../lib/movies'
+import { placeholderCatalog } from '../lib/placeholders'
 import Aimer from './Aimer'
 import { buildAtlas, type Atlas } from './atlas'
 import Features from './Features'
@@ -12,6 +13,7 @@ import { EYE_HEIGHT, FOG, getStoreLayout, isWalkable, type StoreLayout } from '.
 import Lights from './Lights'
 import MovieCases from './MovieCases'
 import Room from './Room'
+import WinnerRoom from './WinnerRoom'
 
 // the longest stretch of time one frame may move the visitor by
 const MAX_FRAME_SECONDS = 0.1
@@ -102,16 +104,20 @@ function WarmUp({ onDone }: { onDone: () => void }) {
 }
 
 // downloads every poster before the doors open
-function usePosterAtlas(movies: Movie[] | undefined) {
+function usePosterAtlas(movies: Movie[] | undefined, layout: StoreLayout | null) {
   const [loaded, setLoaded] = useState<{ movies: Movie[]; atlas: Atlas } | null>(null)
   const [done, setDone] = useState(0)
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    if (!movies) return
+    if (!movies || !layout) return
+    // the posters nearest the entrance are wanted first
+    const order = [...layout.placements]
+      .sort((a, b) => Math.hypot(a.x, a.z - layout.startZ) - Math.hypot(b.x, b.z - layout.startZ))
+      .map((placement) => placement.movieIndex)
     const controller = new AbortController()
     let built: Atlas | null = null
-    buildAtlas(movies, setDone, controller.signal)
+    buildAtlas(movies, order, setDone, controller.signal)
       .then((atlas) => {
         if (controller.signal.aborted) return atlas.dispose()
         built = atlas
@@ -125,17 +131,15 @@ function usePosterAtlas(movies: Movie[] | undefined) {
       controller.abort()
       built?.dispose()
     }
-  }, [movies])
+  }, [movies, layout])
 
   const atlas = loaded && loaded.movies === movies ? loaded.atlas : null
-  return { atlas, failed, progress: movies?.length ? done / movies.length : 0 }
+  return { atlas, failed, progress: done }
 }
 
 export default function Store() {
   const catalog = useMovieCatalog()
-  const { atlas, failed, progress } = usePosterAtlas(catalog?.movies)
   const [warm, setWarm] = useState(false)
-  const open = atlas !== null && warm
   // indexes into catalog.movies
   const [aimed, setAimed] = useState<number | null>(null)
   const [inspected, setInspected] = useState<number | null>(null)
@@ -143,6 +147,9 @@ export default function Store() {
   const aimedMovie = aimed === null ? undefined : catalog?.movies[aimed]
   // the aisles are as long as the movies need, so the room waits for the list
   const layout = useMemo(() => (catalog ? getStoreLayout(catalog.movies) : null), [catalog])
+  const { atlas, failed, progress } = usePosterAtlas(catalog?.movies, layout)
+
+  const open = atlas !== null && warm
 
   // drawing fewer pixels is the quickest way to stay smooth on a weaker graphics card
   const [resolution, setResolution] = useState(MAX_RESOLUTION)
@@ -186,6 +193,7 @@ export default function Store() {
             <Room layout={layout} />
             <MovieCases movies={catalog.movies} placements={layout.placements} atlas={atlas} />
             <Features movies={catalog.movies} layout={layout} />
+            <WinnerRoom layout={layout} />
             <Player paused={inspecting} layout={layout} />
             {!warm && <WarmUp onDone={() => setWarm(true)} />}
           </>
@@ -209,7 +217,9 @@ export default function Store() {
             color: '#fff', fontFamily: 'sans-serif', textShadow: '0 1px 4px #000', pointerEvents: 'none',
           }}
         >
-          {aimedMovie.title} · click to inspect
+          {aimedMovie.title}
+          {aimedMovie.awards && ` · ★ ${aimedMovie.awards.length} Academy Award${aimedMovie.awards.length > 1 ? 's' : ''}`}
+          {' · click to inspect'}
         </div>
       )}
 

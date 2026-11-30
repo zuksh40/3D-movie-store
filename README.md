@@ -2,10 +2,12 @@
 
 A video rental store you can walk through in the browser, built with Next.js, three.js and react-three-fiber.
 
-- 840 movies in 7 sections: Action, Comedy, Romance, Horror, Animation, Sci-Fi and Thriller
-- A main aisle with two junctions, each opening to an aisle on either side
-- Pick up a case to turn it around, open it, and read about the movie
-- Big posters for the best-rated movies of each section
+- Over 2,000 titles, none shown twice: 13 movie sections, 8 series sections and an aisle of Academy Award winners
+- Aisles laid out as a grid, so side aisles lead on to further ones and loop back
+- A TV series wing with its own look: oak shelves, neon signs and round lamps
+- A winners' gallery that ends at a door into a room about the latest Best Picture
+- Pick up a case to turn it around, open it, and read about the title, including its awards
+- Big posters for the best-rated titles of each section
 
 ## Getting started
 
@@ -40,13 +42,20 @@ TMDB_ACCESS_TOKEN=your_token_here
 
 `.env.local` is ignored by git, and the token is only used on the server. When you deploy, set `TMDB_ACCESS_TOKEN` in your host's environment variables. Check TMDB's terms of use, including attribution, before publishing the site.
 
-The movies are popular titles rated up to R in the US, so some are meant for adults. The filter is in `app/api/movies/route.ts`.
+The movies are popular titles rated up to R in the US, and the series are popular well-rated ones, so some are meant for adults. The filters are in `app/api/movies/route.ts`.
+
+TMDB has no awards data. The winners of ten categories, from the 2007 to the 2026 ceremony, are listed in `app/lib/awards.ts`, taken from Wikipedia's page for each ceremony. Add each new ceremony there; the room at the end of the aisle follows the newest Best Picture. The aisle holds 160 films. "Academy Awards" is a trademark of the Academy of Motion Picture Arts and Sciences, so check the rules for using it before publishing the site.
+
+The figure in the winner's room is a simple stand-in, not a likeness of the actor.
 
 ## Where things are
 
 | File | What it holds |
 |---|---|
 | `app/components/dimensions.ts` | Measurements and the floor plan |
+| `app/components/themes.ts` | How the movie, series and winners' wings look |
+| `app/components/WinnerRoom.tsx` | The room of the latest Best Picture |
+| `app/lib/awards.ts` | The list of award winners |
 | `app/components/lighting.tsx` | Ceiling light, calculated in a shader instead of with real lights |
 | `app/components/atlas.ts` | Packs all shelf posters into a few large textures |
 | `app/components/MovieCases.tsx` | The movie cases on the shelves |

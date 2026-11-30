@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import type { Movie, MovieDetails } from '../lib/movies'
+import { isSeries, type Movie, type MovieDetails } from '../lib/movies'
 import { SECTION_STYLE, createRandom } from './textures'
 
 const WIDTH = 256
@@ -104,10 +104,45 @@ export function createFrontTexture(movie: Movie, index: number) {
     loadImage(movie.posterUrl.replace('/w342/', '/w780/'), (image) => {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       drawCropped(ctx, image, 0, 0, 780, 1170)
+      drawAwardSeal(ctx, movie)
       texture.needsUpdate = true
     })
   }
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  drawAwardSeal(ctx, movie)
+  ctx.restore()
   return texture
+}
+
+// the gold seal stuck on the front of award winners
+function drawAwardSeal(ctx: CanvasRenderingContext2D, movie: Movie) {
+  const count = movie.awards?.length
+  if (!count) return
+  ctx.save()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.translate(660, 120)
+  const gold = ctx.createLinearGradient(-90, -90, 90, 90)
+  gold.addColorStop(0, '#fff0b0')
+  gold.addColorStop(0.5, '#d8a62c')
+  gold.addColorStop(1, '#8a6210')
+  ctx.fillStyle = gold
+  ctx.beginPath()
+  for (let i = 0; i < 48; i++) {
+    const angle = (i / 48) * Math.PI * 2
+    const radius = i % 2 ? 92 : 102
+    ctx.lineTo(Math.cos(angle) * radius, Math.sin(angle) * radius)
+  }
+  ctx.fill()
+  ctx.fillStyle = '#2a1c02'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = 'bold 66px Georgia, serif'
+  ctx.fillText(String(count), 0, -16)
+  ctx.font = 'bold 19px sans-serif'
+  ctx.fillText('ACADEMY', 0, 28)
+  ctx.fillText(count === 1 ? 'AWARD' : 'AWARDS', 0, 50)
+  ctx.restore()
 }
 
 // a code like "BPF-002", always the same for the same movie
@@ -180,9 +215,23 @@ export function createBackTexture(movie: Movie, details: MovieDetails, index: nu
     })
 
     ctx.textAlign = 'left'
+    // award winners list their awards between the stills and the story
+    let storyTop = top + 510
+    if (movie.awards?.length) {
+      ctx.fillStyle = '#ffd96a'
+      ctx.font = 'bold 21px Georgia, serif'
+      ctx.fillText(`ACADEMY AWARDS \u00b7 ${movie.awards.length} WON`, 40, storyTop)
+      ctx.font = '17px sans-serif'
+      ctx.fillStyle = '#f2e6c2'
+      for (const award of movie.awards.slice(0, 6)) {
+        storyTop += 24
+        ctx.fillText(`\u2605 ${award.label}: ${award.winner}`, 40, storyTop, W - 80)
+      }
+      storyTop += 36
+    }
     ctx.fillStyle = '#e6e3da'
     ctx.font = '23px Georgia, serif'
-    y = drawParagraph(ctx, movie.overview, 40, top + 510, W - 80, 29, Math.floor((945 - (top + 510)) / 29) + 1)
+    y = drawParagraph(ctx, movie.overview, 40, storyTop, W - 80, 29, Math.floor((945 - storyTop) / 29) + 1)
 
     ctx.fillStyle = '#ffd23c'
     ctx.font = 'bold 21px sans-serif'
@@ -192,9 +241,11 @@ export function createBackTexture(movie: Movie, details: MovieDetails, index: nu
     ctx.fillStyle = '#a9a69d'
     ctx.font = "17px 'Arial Narrow', sans-serif"
     const credits = [
-      details.directors.length ? `DIRECTED BY ${details.directors.join(', ').toUpperCase()}` : '',
+      details.directors.length
+        ? `${isSeries(movie) ? 'CREATED' : 'DIRECTED'} BY ${details.directors.join(', ').toUpperCase()}`
+        : '',
       details.genres.join(' / ').toUpperCase(),
-      [movie.year, details.runtime ? `${details.runtime} MIN` : '', 'COLOUR', 'WIDESCREEN 2.39:1', 'ENGLISH 5.1'].filter(Boolean).join('  •  '),
+      [movie.year, details.seasons ? `${details.seasons} SEASONS` : details.runtime ? `${details.runtime} MIN` : '', 'COLOUR', 'WIDESCREEN 2.39:1', 'ENGLISH 5.1'].filter(Boolean).join('  •  '),
     ].filter(Boolean)
     credits.forEach((line, i) => ctx.fillText(line, 40, 1045 + i * 22, W - 80))
 

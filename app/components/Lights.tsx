@@ -1,18 +1,21 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
-import { CEILING_HEIGHT, type StoreLayout } from './dimensions'
-import { StoreSurface, setPanels } from './lighting'
+import { CEILING_HEIGHT, type StoreLayout, type Wing } from './dimensions'
+import { StoreSurface } from './lighting'
+import { THEMES } from './themes'
 
+type Panel = StoreLayout['lights'][number]
 type Part = { y: number; size: [number, number, number]; offsets: number[] }
 
 const FRAME: Part = { y: -0.008, size: [0.66, 0.016, 1.26], offsets: [0] }
 const DIFFUSER: Part = { y: -0.018, size: [0.58, 0.006, 1.18], offsets: [0] }
 const DIVIDERS: Part = { y: -0.023, size: [0.01, 0.004, 1.18], offsets: [-0.097, 0.097] }
 
-// the same part of every ceiling panel, drawn in one go
-function PanelParts({ panels, part, children }: {
-  panels: StoreLayout['lights']
+// the same part of many ceiling lamps, drawn in one go
+function PanelParts({ panels, part, round = false, children }: {
+  panels: Panel[]
   part: Part
+  round?: boolean
   children: React.ReactNode
 }) {
   const ref = useRef<THREE.InstancedMesh>(null)
@@ -36,29 +39,43 @@ function PanelParts({ panels, part, children }: {
 
   return (
     <instancedMesh ref={ref} args={[undefined, undefined, panels.length * part.offsets.length]}>
-      <boxGeometry args={part.size} />
+      {round
+        ? <cylinderGeometry args={[part.size[0] / 2, part.size[0] / 2, part.size[1], 28]} />
+        : <boxGeometry args={part.size} />}
       {children}
     </instancedMesh>
   )
 }
 
-export default function Lights({ layout }: { layout: StoreLayout }) {
-  // tells the store materials where the panels are
-  useLayoutEffect(() => setPanels(layout), [layout])
+function WingLamps({ wing, lights }: { wing: Wing; lights: Panel[] }) {
+  const panels = useMemo(() => lights.filter((panel) => panel.wing === wing), [lights, wing])
+  const { lamp } = THEMES[wing]
+  if (!panels.length) return null
 
   return (
     <>
-      {/* metal frames */}
-      <PanelParts panels={layout.lights} part={FRAME}>
-        <StoreSurface color="#b9bcbd" glow={0.1} shine={0.3} />
+      <PanelParts panels={panels} part={FRAME} round={lamp.round}>
+        <StoreSurface color={lamp.frame} glow={0.1} shine={0.3} />
       </PanelParts>
       {/* the glowing diffusers */}
-      <PanelParts panels={layout.lights} part={DIFFUSER}>
-        <meshBasicMaterial color="#fffdf3" toneMapped={false} />
+      <PanelParts panels={panels} part={DIFFUSER} round={lamp.round}>
+        <meshBasicMaterial color={lamp.color} toneMapped={false} />
       </PanelParts>
-      <PanelParts panels={layout.lights} part={DIVIDERS}>
-        <meshBasicMaterial color="#c9cbc4" />
-      </PanelParts>
+      {wing === 'movies' && (
+        <PanelParts panels={panels} part={DIVIDERS}>
+          <meshBasicMaterial color="#c9cbc4" />
+        </PanelParts>
+      )}
+    </>
+  )
+}
+
+export default function Lights({ layout }: { layout: StoreLayout }) {
+  return (
+    <>
+      {(['movies', 'series', 'winners'] as const).map((wing) => (
+        <WingLamps key={wing} wing={wing} lights={layout.lights} />
+      ))}
     </>
   )
 }

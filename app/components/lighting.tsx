@@ -1,27 +1,10 @@
 import { useEffect, useMemo } from 'react'
 import * as THREE from 'three'
-import type { StoreLayout } from './dimensions'
+import { LIGHT_SPACING, PITCH } from './dimensions'
 
 // Real lights cost a lot on every pixel, and the store's ceiling panels never move. So instead the
-// light from the panels is worked out by one short formula: they are evenly spaced, so each point
-// only needs the panel on either side of it, however long the aisle is.
-
-const TURN_ROWS = 4
-
-// shared by every store material, one per row of panels:
-// (position of the first panel, spacing, how many, z of the row)
-const mainPanels = { value: new THREE.Vector4(0, 1, 0, 0) }
-const turnPanels = { value: Array.from({ length: TURN_ROWS }, () => new THREE.Vector4(0, 1, 0, 0)) }
-
-export function setPanels(layout: StoreLayout) {
-  const { mainRow, turnRows } = layout
-  mainPanels.value.set(mainRow.first, mainRow.spacing, mainRow.count, mainRow.z)
-  turnPanels.value.forEach((uniform, i) => {
-    const row = turnRows[i]
-    if (row) uniform.set(row.first, row.spacing, row.count, row.z)
-    else uniform.set(0, 1, 0, 0)
-  })
-}
+// light from the panels is worked out by one short formula: the aisles form a grid and the panels
+// are evenly spaced along it, so each point only needs the panels on either side, however big the store.
 
 const vertexDeclarations = /* glsl */ `
 varying vec3 vStorePosition;
@@ -40,17 +23,17 @@ vStoreNormal = mat3(modelMatrix) * storeNormal;
 `
 
 const fragmentDeclarations = /* glsl */ `
-uniform vec4 uMainPanels;
-uniform vec4 uTurnPanels[4];
+#define PITCH ${PITCH.toFixed(4)}
+#define SPACING ${LIGHT_SPACING.toFixed(4)}
 uniform float uGlow;
 uniform float uShine;
 varying vec3 vStorePosition;
 varying vec3 vStoreNormal;
 
 // x: soft light reaching the surface, y: the panel's reflection on glossy things
-vec2 storePanel(vec3 p, vec3 n, vec3 view, vec3 lamp, float along, float spacing) {
+vec2 storePanel(vec3 p, vec3 n, vec3 view, vec3 lamp, float along) {
   // fades to nothing one spacing away, so panels can come and go without a visible seam
-  float reach = max(1.0 - (along * along) / (spacing * spacing), 0.0);
+  float reach = max(1.0 - (along * along) / (SPACING * SPACING), 0.0);
   vec3 toLamp = lamp - p;
   float d2 = dot(toLamp, toLamp);
   vec3 direction = toLamp * inversesqrt(d2);
@@ -65,17 +48,17 @@ vec2 storePanel(vec3 p, vec3 n, vec3 view, vec3 lamp, float along, float spacing
   return vec2(light, gloss);
 }
 
-// the two panels on either side of this point along one row of them
-vec2 storeRow(vec3 p, vec3 n, vec3 view, vec4 row, float position, bool alongX) {
+// the two panels on either side of this point along one line of the grid.
+// Panels over crossings belong to two lines, so the second line counts them only in part.
+vec2 storeRow(vec3 p, vec3 n, vec3 view, float line, float position, bool alongX, float crossingShare) {
   vec2 sum = vec2(0.0);
-  float before = floor((row.x - position) / row.y);
+  float before = floor(position / SPACING);
   for (int k = 0; k <= 1; k++) {
     float i = before + float(k);
-    if (i >= 0.0 && i < row.z) {
-      float at = row.x - i * row.y;
-      vec3 lamp = alongX ? vec3(at, 2.75, row.w) : vec3(0.0, 2.75, at);
-      sum += storePanel(p, n, view, lamp, position - at, row.y);
-    }
+    float share = abs(mod(i + 0.5, 4.0) - 0.5) < 0.25 ? crossingShare : 1.0;
+    float at = i * SPACING;
+    vec3 lamp = alongX ? vec3(at, 2.75, line) : vec3(line, 2.75, at);
+    sum += share * storePanel(p, n, view, lamp, position - at);
   }
   return sum;
 }
@@ -86,22 +69,24 @@ vec3 storeLighting(vec3 base) {
   vec3 view = normalize(cameraPosition - p);
   vec2 sum = vec2(0.0);
 
-  // each aisle's panels only matter in and near that aisle
-  float inMain = 1.0 - smoothstep(1.5, 3.0, abs(p.x));
-  if (inMain > 0.0) sum += inMain * storeRow(p, n, view, uMainPanels, p.z, false);
-  for (int r = 0; r < 4; r++) {
-    vec4 row = uTurnPanels[r];
-    float inTurn = 1.0 - smoothstep(1.5, 3.0, abs(p.z - row.w));
-    // only between one spacing before the row's first panel and one after its last
-    if (inTurn > 0.0 && p.x < row.x + row.y && p.x > row.x - row.z * row.y) {
-      sum += inTurn * storeRow(p, n, view, row, p.x, true);
-    }
-  }
+  // the nearest line of the grid each way; its panels only matter in and near that aisle
+  float lineX = floor(p.x / PITCH + 0.5) * PITCH;
+  float lineZ = floor(p.z / PITCH + 0.5) * PITCH;
+  float nearX = 1.0 - smoothstep(1.5, 3.0, abs(p.x - lineX));
+  float nearZ = 1.0 - smoothstep(1.5, 3.0, abs(p.z - lineZ));
+  if (nearX > 0.0) sum += nearX * storeRow(p, n, view, lineX, p.z, false, 1.0);
+  if (nearZ > 0.0) sum += nearZ * storeRow(p, n, view, lineZ, p.x, true, 1.0 - nearX);
 
-  // a dim cool base, a little stronger on surfaces facing up
-  vec3 ambient = vec3(0.07, 0.075, 0.09) + 0.04 * (n.y * 0.5 + 0.5);
-  vec3 warm = vec3(1.0, 0.93, 0.82);
-  return base * (ambient + warm * sum.x * 2.5 + uGlow) + warm * sum.y * uShine;
+  // each wing has its own colour of light
+  float series = max(
+    smoothstep(1.4, 2.6, p.x) * smoothstep(-7.0, -5.0, p.z),
+    smoothstep(PITCH + 1.45, PITCH + 2.6, p.x) * smoothstep(-PITCH - 6.0, -PITCH - 4.0, p.z));
+  float winners = (1.0 - smoothstep(1.5, 2.5, abs(p.x))) * smoothstep(3.0 * PITCH + 0.4, 3.0 * PITCH + 2.4, -p.z);
+
+  // a dim base, a little stronger on surfaces facing up
+  vec3 ambient = mix(vec3(0.07, 0.075, 0.09), vec3(0.085, 0.065, 0.15), series) + 0.04 * (n.y * 0.5 + 0.5);
+  vec3 tint = mix(mix(vec3(1.0, 0.93, 0.82), vec3(0.98, 0.8, 0.95), series), vec3(1.0, 0.84, 0.55), winners);
+  return base * (ambient + tint * sum.x * 2.5 + uGlow) + tint * sum.y * uShine;
 }
 `
 
@@ -119,7 +104,7 @@ export function createStoreMaterial({ glow = 0, shine = 0, atlasScale, ...parame
   const material = new THREE.MeshBasicMaterial(parameters)
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, {
-      uMainPanels: mainPanels, uTurnPanels: turnPanels, uGlow: { value: glow }, uShine: { value: shine },
+      uGlow: { value: glow }, uShine: { value: shine },
     })
     shader.vertexShader = vertexDeclarations + shader.vertexShader
       .replace('#include <project_vertex>', `#include <project_vertex>\n${vertexBody}`)

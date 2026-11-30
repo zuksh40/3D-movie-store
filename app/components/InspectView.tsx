@@ -2,7 +2,7 @@ import { Environment, Lightformer } from '@react-three/drei'
 import { Canvas } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import * as THREE from 'three'
-import { emptyDetails, type Movie, type MovieDetails } from '../lib/movies'
+import { emptyDetails, isSeries, type Movie, type MovieDetails } from '../lib/movies'
 import Case3D, { type Spin } from './Case3D'
 import { tapeCode } from './posters'
 import { SECTION_STYLE } from './textures'
@@ -103,7 +103,9 @@ export default function InspectView({ movie, index, onClose }: { movie: Movie; i
     spin.current.dragging = false
   }
 
-  const runtime = details.runtime ? `${Math.floor(details.runtime / 60)}:${String(details.runtime % 60).padStart(2, '0')}` : ''
+  const series = isSeries(movie)
+  const seasons = details.seasons ? `${details.seasons} ${details.seasons === 1 ? 'season' : 'seasons'}` : ''
+  const runtime = details.runtime && !series ? `${Math.floor(details.runtime / 60)}:${String(details.runtime % 60).padStart(2, '0')}` : ''
 
   return (
     <div
@@ -155,13 +157,32 @@ export default function InspectView({ movie, index, onClose }: { movie: Movie; i
           {details.tagline && <p style={{ marginTop: 6, fontStyle: 'italic', opacity: 0.8 }}>{details.tagline}</p>}
           <div style={{ borderTop: '2px dashed rgba(255, 255, 255, 0.45)', margin: '12px 0 4px' }} />
           <dl>
-            <InfoRow label="YEAR" value={[movie.year, runtime].filter(Boolean).join(' · ')} />
+            <InfoRow label="YEAR" value={[movie.year, series ? seasons : runtime].filter(Boolean).join(' · ')} />
             <InfoRow label="GENRE" value={details.genres.join(' · ') || SECTION_STYLE[movie.category].label} />
-            <InfoRow label="DIR." value={details.directors.join(', ')} />
+            <InfoRow label={series ? 'CREATOR' : 'DIR.'} value={details.directors.join(', ')} />
             <InfoRow label="CAST" value={details.cast.join(', ')} />
             <InfoRow label="RATING" value={movie.rating === null ? '' : `★ ${movie.rating.toFixed(1)} / 10`} />
           </dl>
-          <p style={{ marginTop: 14, opacity: 0.85, maxHeight: '9.5em', overflow: 'auto' }}>
+          {movie.awards && (
+            <section
+              aria-label="Academy Awards"
+              style={{ marginTop: 12, padding: '10px 12px', border: '1px solid #c9a54a', color: '#ffe7a3', maxHeight: '12.5em', overflow: 'auto' }}
+            >
+              <h3 style={{ fontSize: 13 }}>
+                ★ WON {movie.awards.length} ACADEMY {movie.awards.length === 1 ? 'AWARD' : 'AWARDS'} · CEREMONY {movie.awards[0].year}
+              </h3>
+              <ul style={{ listStyle: 'none', marginTop: 6, fontSize: 12.5 }}>
+                {movie.awards.map((award) => (
+                  <li key={award.label} style={{ marginTop: 5 }}>
+                    <strong style={{ textTransform: 'uppercase' }}>{award.label}</strong>
+                    <br />
+                    <span style={{ color: '#f2f4f7' }}>{award.winner}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <p style={{ marginTop: 14, opacity: 0.85, maxHeight: movie.awards ? '5.8em' : '9.5em', overflow: 'auto' }}>
             {movie.overview || 'No description available.'}
           </p>
           {!ready && <p style={{ marginTop: 8, opacity: 0.55 }}>READING TAPE…</p>}

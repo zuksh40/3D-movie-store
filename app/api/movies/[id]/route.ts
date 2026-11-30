@@ -6,6 +6,8 @@ import { tmdbGet } from '../../../lib/tmdb'
 type TmdbDetails = {
   tagline?: string
   runtime?: number
+  number_of_seasons?: number
+  created_by?: { name: string }[]
   backdrop_path: string | null
   genres?: { name: string }[]
   credits?: { cast?: { name: string }[]; crew?: { name: string; job: string }[] }
@@ -14,12 +16,12 @@ type TmdbDetails = {
 
 const PHOTO_COUNT = 3
 
-async function getDetails(id: string): Promise<MovieDetails> {
+async function getDetails(kind: 'movie' | 'tv', number: string): Promise<MovieDetails> {
   'use cache'
   cacheLife('days')
 
   const data = await tmdbGet<TmdbDetails>(
-    `/movie/${id}?language=en-US&append_to_response=credits,images&include_image_language=null`)
+    `/${kind}/${number}?language=en-US&append_to_response=credits,images&include_image_language=null`)
 
   // the main backdrop is skipped when there are enough others, as it often repeats the poster art
   const stills = (data.images?.backdrops ?? []).map((b) => b.file_path).filter((p) => p !== data.backdrop_path)
@@ -28,8 +30,11 @@ async function getDetails(id: string): Promise<MovieDetails> {
   return {
     tagline: data.tagline ?? '',
     runtime: data.runtime || null,
+    seasons: data.number_of_seasons || null,
     genres: (data.genres ?? []).map((g) => g.name),
-    directors: (data.credits?.crew ?? []).filter((c) => c.job === 'Director').map((c) => c.name),
+    directors: kind === 'tv'
+      ? (data.created_by ?? []).map((c) => c.name)
+      : (data.credits?.crew ?? []).filter((c) => c.job === 'Director').map((c) => c.name),
     cast: (data.credits?.cast ?? []).slice(0, 4).map((c) => c.name),
     photos: paths.map((p) => `https://image.tmdb.org/t/p/w500${p}`),
   }
@@ -40,10 +45,11 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params
 
   // only plain numbers reach the TMDB address
-  if (!/^\d{1,10}$/.test(id) || !process.env.TMDB_ACCESS_TOKEN) return Response.json(emptyDetails)
+  const match = /^(tv-)?(\d{1,10})$/.exec(id)
+  if (!match || !process.env.TMDB_ACCESS_TOKEN) return Response.json(emptyDetails)
 
   try {
-    return Response.json(await getDetails(id))
+    return Response.json(await getDetails(match[1] ? 'tv' : 'movie', match[2]))
   } catch (error) {
     console.error(error)
     return Response.json(emptyDetails)
